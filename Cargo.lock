@@ -1561,8 +1561,8 @@ dependencies = [
 
 [[package]]
 name = "kagi"
-version = "0.2.1"
-source = "git+https://github.com/DorskFR/kagi?tag=v0.2.1#ba5dd4f2ca6be7e8dcd8aac3bfe83305c437a2ec"
+version = "0.2.2"
+source = "git+https://github.com/DorskFR/kagi?tag=v0.2.2#b1c08ee1a13f84ca60578419b19e7f5d5493026a"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "tegata"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2818,6 +2818,7 @@ dependencies = [
  "kagi",
  "mime_guess",
  "p12-keystore",
+ "p256",
  "pem 3.0.6",
  "rand",
  "rcgen",
@@ -2825,6 +2826,7 @@ dependencies = [
  "rust-embed",
  "rustls",
  "serde",
+ "serde_cbor_2",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
