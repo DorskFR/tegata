@@ -315,4 +315,231 @@ mod tests {
         }
         start(&a, v6(2)).await.unwrap();
     }
+
+    /// Keeps the state as a JSON string, like the OpenBao backend.
+    #[derive(Default)]
+    struct JsonStore {
+        inner: tokio::sync::Mutex<(String, u64)>,
+    }
+
+    #[async_trait::async_trait]
+    impl Store for JsonStore {
+        async fn load(&self) -> anyhow::Result<(crate::model::State, Option<u64>)> {
+            let guard = self.inner.lock().await;
+            let state = if guard.0.is_empty() {
+                crate::model::State::default()
+            } else {
+                serde_json::from_str(&guard.0)?
+            };
+            Ok((state, Some(guard.1)))
+        }
+
+        async fn save(
+            &self,
+            state: &crate::model::State,
+            version: Option<u64>,
+        ) -> Result<u64, crate::store::SaveError> {
+            let mut guard = self.inner.lock().await;
+            if version != Some(guard.1) {
+                return Err(crate::store::SaveError::Conflict);
+            }
+            guard.0 = serde_json::to_string(state).map_err(anyhow::Error::from)?;
+            guard.1 += 1;
+            Ok(guard.1)
+        }
+    }
+
+    #[derive(Default)]
+    struct Credentials(std::sync::Mutex<Vec<Stored<Self>>>);
+
+    impl kagi::CredentialStore for Credentials {
+        type User = ();
+        type PasskeyId = Uuid;
+        type Error = std::io::Error;
+
+        fn user_handle(&self, (): &()) -> Uuid {
+            Uuid::from_u128(7)
+        }
+
+        fn passkeys(
+            &self,
+            (): &(),
+        ) -> impl Future<Output = Result<Vec<Stored<Self>>, Self::Error>> + Send {
+            ready(Ok(self.0.lock().unwrap().clone()))
+        }
+
+        fn find(
+            &self,
+            id: &[u8],
+        ) -> impl Future<Output = Result<Option<Stored<Self>>, Self::Error>> + Send {
+            let rows = self.0.lock().unwrap();
+            ready(Ok(rows.iter().find(|s| s.passkey.cred_id().as_slice() == id).cloned()))
+        }
+
+        fn add(
+            &self,
+            (): &(),
+            passkey: &Passkey,
+            _: &str,
+        ) -> impl Future<Output = Result<Uuid, Self::Error>> + Send {
+            let id = Uuid::new_v4();
+            let row = kagi::StoredPasskey { id, user: (), passkey: passkey.clone() };
+            self.0.lock().unwrap().push(row);
+            ready(Ok(id))
+        }
+
+        fn update(
+            &self,
+            id: &Uuid,
+            passkey: &Passkey,
+        ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+            if let Some(s) = self.0.lock().unwrap().iter_mut().find(|s| s.id == *id) {
+                s.passkey = passkey.clone();
+            }
+            ready(Ok(()))
+        }
+
+        fn remove(
+            &self,
+            (): &(),
+            _: &Uuid,
+            _: bool,
+        ) -> impl Future<Output = Result<Removal, Self::Error>> + Send {
+            ready(Ok(Removal::NotFound))
+        }
+    }
+
+    /// A software ES256 authenticator answering like a synced passkey.
+    struct SoftKey {
+        key: p256::ecdsa::SigningKey,
+        handle: Option<Vec<u8>>,
+    }
+
+    const CREDENTIAL: [u8; 16] = [0xd9; 16];
+    const FLAGS: u8 = 0x01 | 0x04 | 0x08 | 0x10;
+
+    fn b64(bytes: &[u8]) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    impl SoftKey {
+        fn new() -> Self {
+            Self { key: p256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap(), handle: None }
+        }
+
+        fn auth_data(options: &serde_json::Value, flags: u8) -> Vec<u8> {
+            use sha2::Digest;
+            let rp = options["rpId"].as_str().or_else(|| options["rp"]["id"].as_str()).unwrap();
+            let mut auth = sha2::Sha256::digest(rp.as_bytes()).to_vec();
+            auth.push(flags);
+            auth.extend(0u32.to_be_bytes());
+            auth
+        }
+
+        fn client_data(kind: &str, options: &serde_json::Value) -> Vec<u8> {
+            serde_json::to_vec(&serde_json::json!({
+                "type": kind, "challenge": options["challenge"],
+                "origin": "https://tegata.test", "crossOrigin": false,
+            }))
+            .unwrap()
+        }
+
+        fn register(&mut self, options: &serde_json::Value) -> RegisterPublicKeyCredential {
+            use base64::Engine;
+            use serde_cbor_2::Value as Cbor;
+            let options = &options["publicKey"];
+            self.handle = Some(
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(options["user"]["id"].as_str().unwrap())
+                    .unwrap(),
+            );
+            let point = self.key.verifying_key().to_sec1_point(false);
+            let cose = Cbor::Map(
+                [
+                    (Cbor::Integer(1), Cbor::Integer(2)),
+                    (Cbor::Integer(3), Cbor::Integer(-7)),
+                    (Cbor::Integer(-1), Cbor::Integer(1)),
+                    (Cbor::Integer(-2), Cbor::Bytes(point.x().unwrap().to_vec())),
+                    (Cbor::Integer(-3), Cbor::Bytes(point.y().unwrap().to_vec())),
+                ]
+                .into_iter()
+                .collect(),
+            );
+            let mut auth = Self::auth_data(options, FLAGS | 0x40);
+            auth.extend([0; 16]);
+            auth.extend(16u16.to_be_bytes());
+            auth.extend(CREDENTIAL);
+            auth.extend(serde_cbor_2::to_vec(&cose).unwrap());
+            let object = Cbor::Map(
+                [
+                    (Cbor::Text("fmt".into()), Cbor::Text("none".into())),
+                    (
+                        Cbor::Text("attStmt".into()),
+                        Cbor::Map(std::collections::BTreeMap::default()),
+                    ),
+                    (Cbor::Text("authData".into()), Cbor::Bytes(auth)),
+                ]
+                .into_iter()
+                .collect(),
+            );
+            serde_json::from_value(serde_json::json!({
+                "id": b64(&CREDENTIAL), "rawId": b64(&CREDENTIAL), "type": "public-key",
+                "response": {
+                    "attestationObject": b64(&serde_cbor_2::to_vec(&object).unwrap()),
+                    "clientDataJSON": b64(&Self::client_data("webauthn.create", options)),
+                    "transports": ["internal", "hybrid"],
+                },
+                "clientExtensionResults": { "credProps": { "rk": true } },
+            }))
+            .unwrap()
+        }
+
+        fn sign(&self, options: &serde_json::Value) -> PublicKeyCredential {
+            use p256::ecdsa::signature::Signer;
+            use sha2::Digest;
+            let options = &options["publicKey"];
+            let auth = Self::auth_data(options, FLAGS);
+            let client = Self::client_data("webauthn.get", options);
+            let mut signed = auth.clone();
+            signed.extend(sha2::Sha256::digest(&client));
+            let signature: p256::ecdsa::DerSignature = self.key.sign(&signed);
+            serde_json::from_value(serde_json::json!({
+                "id": b64(&CREDENTIAL), "rawId": b64(&CREDENTIAL), "type": "public-key",
+                "response": {
+                    "authenticatorData": b64(&auth),
+                    "clientDataJSON": b64(&client),
+                    "signature": b64(signature.as_bytes()),
+                    "userHandle": self.handle.as_deref().map(b64),
+                },
+                "clientExtensionResults": {},
+            }))
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_real_passkey_signs_in_on_another_replica_through_the_stored_state() {
+        let store: Arc<dyn Store> = Arc::new(JsonStore::default());
+        let open = || async {
+            let db = Arc::new(Db::open(store.clone()).await.unwrap());
+            let url = Url::parse("https://tegata.test").unwrap();
+            Kagi::new(Settings::new(&url, "tegata", &[7; 32]), SharedCeremonies::new(db, LIMITS))
+                .unwrap()
+        };
+        let (a, b) = (open().await, open().await);
+        let creds = Credentials::default();
+        let mut key = SoftKey::new();
+
+        let account = kagi::Account { user: (), name: "admin", display_name: "tegata" };
+        let fresh = kagi::Proof::RecentSignIn { at: std::time::SystemTime::now(), human: true };
+        let reg = a.start_registration(&creds, account, fresh, "bound", None).await.unwrap();
+        let created = key.register(&serde_json::to_value(&reg.options).unwrap());
+        b.finish_registration(&creds, &reg.ceremony, "bound", &created, "soft").await.unwrap();
+
+        let login = a.start_sign_in(&creds, "admin", Some(&()), None).await.unwrap();
+        let answer = key.sign(&serde_json::to_value(&login.options).unwrap());
+        let signed = b.finish_sign_in(&creds, &login.ceremony, &answer).await;
+        assert!(signed.is_ok(), "{signed:?}");
+    }
 }
