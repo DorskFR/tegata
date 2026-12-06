@@ -7,8 +7,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::clock::SharedClock;
 use crate::db::Db;
-use crate::util::now;
 
 /// Kept in the shared state, so the whole document is bounded by `global`.
 pub const LIMITS: Limits = Limits { ttl: Duration::from_mins(5), per_address: 20, global: 256 };
@@ -29,11 +29,12 @@ pub struct CeremonyRecord {
 pub struct SharedCeremonies {
     db: Arc<Db>,
     limits: Limits,
+    clock: SharedClock,
 }
 
 impl SharedCeremonies {
-    pub const fn new(db: Arc<Db>, limits: Limits) -> Self {
-        Self { db, limits }
+    pub fn new(db: Arc<Db>, limits: Limits, clock: SharedClock) -> Self {
+        Self { db, limits, clock }
     }
 
     /// A refusal may come from a stale cache, so callers check it again after a refresh.
@@ -41,7 +42,7 @@ impl SharedCeremonies {
         let Limits { ttl, per_address, global } = self.limits;
         self.db
             .update(|s| {
-                let at = now();
+                let at = self.clock.now();
                 s.ceremonies.retain(|c| age(at, c.started_at) < ttl);
                 let held = s.ceremonies.iter().filter(|c| c.network == record.network);
                 if let Some(oldest) = held.clone().map(|c| c.started_at).min()
@@ -100,7 +101,7 @@ where
         let id = kagi::ceremony_id()?;
         let record = CeremonyRecord {
             key: hex::encode(kagi::ceremony_key(&id)),
-            started_at: now(),
+            started_at: self.clock.now(),
             network: address.map(kagi::network),
             ceremony: serde_json::to_value(&ceremony).map_err(store_error)?,
         };
@@ -132,7 +133,7 @@ where
             Err(Outcome::Missing) => return Ok(None),
             Err(Outcome::Full(err) | Outcome::Failed(err)) => return Err(err),
         };
-        if age(now(), record.started_at) >= self.limits.ttl {
+        if age(self.clock.now(), record.started_at) >= self.limits.ttl {
             return Ok(None);
         }
         serde_json::from_value(record.ceremony).map(Some).map_err(store_error)
@@ -212,7 +213,9 @@ mod tests {
         let db = Arc::new(Db::open(store.clone()).await.unwrap());
         let url = Url::parse("https://tegata.test").unwrap();
         let settings = Settings::new(&url, "tegata", &[7; 32]);
-        let kagi = Kagi::new(settings, SharedCeremonies::new(db.clone(), limits)).unwrap();
+        let kagi =
+            Kagi::new(settings, SharedCeremonies::new(db.clone(), limits, crate::clock::system()))
+                .unwrap();
         Replica { db, kagi }
     }
 
@@ -250,7 +253,7 @@ mod tests {
         replica.kagi.finish_sign_in(&NoPasskeys, id, &assertion()).await.unwrap_err()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_ceremony_started_on_one_replica_finishes_once_on_another() {
         let store = Arc::new(MemoryStore::default());
         let (a, b) = (replica(&store, LIMITS).await, replica(&store, LIMITS).await);
@@ -269,7 +272,7 @@ mod tests {
         assert!(a.db.read().ceremonies.is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_ceremony_finished_for_the_wrong_purpose_is_refused_and_used_up() {
         let store = Arc::new(MemoryStore::default());
         let a = replica(&store, LIMITS).await;
@@ -279,7 +282,7 @@ mod tests {
         assert!(matches!(sign_in(&a, &id).await, Error::Ceremony));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_expired_ceremony_is_refused_and_removed() {
         let store = Arc::new(MemoryStore::default());
         let a = replica(&store, Limits { ttl: Duration::ZERO, ..LIMITS }).await;
@@ -289,7 +292,7 @@ mod tests {
         assert!(store.load().await.unwrap().0.ceremonies.is_empty(), "taking removed it");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn caps_refuse_new_ceremonies_without_evicting_live_ones() {
         let store = Arc::new(MemoryStore::default());
         let limits = Limits { per_address: 2, global: 3, ..LIMITS };
@@ -518,14 +521,17 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_real_passkey_signs_in_on_another_replica_through_the_stored_state() {
         let store: Arc<dyn Store> = Arc::new(JsonStore::default());
         let open = || async {
             let db = Arc::new(Db::open(store.clone()).await.unwrap());
             let url = Url::parse("https://tegata.test").unwrap();
-            Kagi::new(Settings::new(&url, "tegata", &[7; 32]), SharedCeremonies::new(db, LIMITS))
-                .unwrap()
+            Kagi::new(
+                Settings::new(&url, "tegata", &[7; 32]),
+                SharedCeremonies::new(db, LIMITS, crate::clock::system()),
+            )
+            .unwrap()
         };
         let (a, b) = (open().await, open().await);
         let creds = Credentials::default();

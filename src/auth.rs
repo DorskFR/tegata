@@ -18,10 +18,11 @@ use uuid::Uuid;
 
 use crate::app::{App, AppState};
 use crate::ceremonies::{LIMITS, SharedCeremonies};
+use crate::clock::SharedClock;
 use crate::db::Db;
 use crate::error::{ApiError, ApiResult};
 use crate::model::{PasskeyRecord, SessionRecord};
-use crate::util::{Failures, now, random_token, sha256_hex};
+use crate::util::{Failures, random_token, sha256_hex};
 
 pub const SESSION_COOKIE: &str = "tegata_session";
 const CHALLENGE_COOKIE: &str = "tegata_challenge";
@@ -39,14 +40,19 @@ pub struct Auth {
 }
 
 impl Auth {
-    pub fn new(public_url: &Url, rp_name: &str, db: Arc<Db>) -> anyhow::Result<Self> {
+    pub fn new(
+        public_url: &Url,
+        rp_name: &str,
+        db: Arc<Db>,
+        clock: SharedClock,
+    ) -> anyhow::Result<Self> {
         let decoy_key: [u8; 32] = rand::random();
         let settings =
             Settings { step_up: STEP_UP, ..Settings::new(public_url, rp_name, &decoy_key) };
         Ok(Self {
-            kagi: Kagi::new(settings, SharedCeremonies::new(db, LIMITS))?,
+            kagi: Kagi::new(settings, SharedCeremonies::new(db, LIMITS, clock.clone()))?,
             user_id: Uuid::new_v5(&Uuid::NAMESPACE_URL, public_url.as_str().as_bytes()),
-            failures: Failures::default(),
+            failures: Failures::new(clock),
         })
     }
 }
@@ -88,7 +94,7 @@ impl CredentialStore for Passkeys<'_> {
         let record = PasskeyRecord {
             id,
             name: label.to_owned(),
-            created_at: now(),
+            created_at: self.app.clock.now(),
             last_used_at: None,
             added_by: self.added_by,
             passkey: passkey.clone(),
@@ -260,8 +266,8 @@ impl App {
         session.ok_or(ApiError::Unauthorized)
     }
 
-    fn require_step_up(session: &SessionRecord) -> ApiResult<()> {
-        let age = |at: time::OffsetDateTime| (now() - at).unsigned_abs();
+    fn require_step_up(&self, session: &SessionRecord) -> ApiResult<()> {
+        let age = |at: time::OffsetDateTime| (self.clock.now() - at).unsigned_abs();
         if session.authenticated_at.is_some_and(|at| age(at) <= STEP_UP) {
             Ok(())
         } else {
@@ -278,7 +284,7 @@ impl App {
     pub async fn session_valid(&self, token: &str) -> bool {
         let hash = sha256_hex(token.as_bytes());
         let found = |s: &crate::model::State| {
-            let t = now();
+            let t = self.clock.now();
             s.sessions.iter().any(|x| x.token_hash == hash && x.expires_at > t)
         };
         if found(self.db.read().as_ref()) {
@@ -294,7 +300,7 @@ impl App {
         let hash = sha256_hex(token.as_bytes());
         self.db
             .update(|s| {
-                s.prune(now());
+                s.prune(self.clock.now());
                 s.sessions.retain(|x| x.token_hash != hash);
                 Ok::<_, ApiError>(())
             })
@@ -311,13 +317,13 @@ impl App {
         let token = random_token();
         let record = SessionRecord {
             token_hash: sha256_hex(token.as_bytes()),
-            expires_at: now() + Duration::hours(i64::from(hours)),
+            expires_at: self.clock.now() + Duration::hours(i64::from(hours)),
             passkey_id,
-            authenticated_at: Some(now()),
+            authenticated_at: Some(self.clock.now()),
         };
         self.db
             .update(|s| {
-                s.prune(now());
+                s.prune(self.clock.now());
                 s.sessions.push(record.clone());
                 Ok::<_, ApiError>(())
             })
@@ -372,7 +378,7 @@ impl App {
             return self.finish_setup(jar, address, &ceremony, credential).await;
         }
         let session = self.signed_in(&jar).await?;
-        Self::require_step_up(&session)?;
+        self.require_step_up(&session)?;
         let store = self.passkeys(session.passkey_id);
         let registered = self
             .auth
@@ -407,7 +413,7 @@ impl App {
         let record = PasskeyRecord {
             id,
             name: name.clone(),
-            created_at: now(),
+            created_at: self.clock.now(),
             last_used_at: None,
             added_by: None,
             passkey: enrolment.passkey,
@@ -476,7 +482,7 @@ impl App {
                         s.passkeys.iter_mut().find(|p| p.id == id).ok_or_else(|| {
                             ApiError::Forbidden("passkey is not registered".into())
                         })?;
-                    record.last_used_at = Some(now());
+                    record.last_used_at = Some(self.clock.now());
                     Ok::<_, ApiError>(record.name.clone())
                 })
                 .await?;
@@ -488,7 +494,7 @@ impl App {
     /// Needs the same recent sign-in as adding one, then ends the sessions it opened.
     pub async fn delete_passkey(&self, jar: &CookieJar, id: Uuid) -> ApiResult<()> {
         let session = self.signed_in(jar).await?;
-        Self::require_step_up(&session)?;
+        self.require_step_up(&session)?;
         let removed = self
             .auth
             .kagi

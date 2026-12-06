@@ -3,6 +3,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { passkeysSupported, registerPasskey } from '#lib/passkeys';
+	import { m } from '#paraglide/messages.js';
 
 	let token = $state('');
 	let name = $state('');
@@ -13,7 +14,7 @@
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (!token.trim() || !name.trim()) {
-			error = 'Both fields are needed.';
+			error = m.setup_both_required();
 			return;
 		}
 		busy = true;
@@ -23,7 +24,7 @@
 			await invalidateAll();
 			await goto(resolve('/(app)'));
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Setup failed.';
+			error = err instanceof Error ? err.message : m.setup_failed();
 		} finally {
 			busy = false;
 		}
@@ -31,37 +32,36 @@
 </script>
 
 <svelte:head>
-	<title>First-run setup · tegata</title>
+	<title>{m.setup_page_title()}</title>
 </svelte:head>
 
 <div class="center-card">
 	<Card padding="lg">
 		<form class="col" onsubmit={submit}>
 			<div>
-				<Heading level={1} size="xl">Welcome to tegata</Heading>
+				<Heading level={1} size="xl">{m.setup_title()}</Heading>
 				<Text as="p" tone="muted">
-					No passkey exists yet. Paste the setup token printed in the server log at startup and
-					register the first passkey for this browser.
+					{m.setup_intro()}
 				</Text>
 			</div>
-			<Field label="Setup token" for="setup-token">
+			<Field label={m.setup_token_label()} for="setup-token">
 				<Input id="setup-token" bind:value={token} mono autocomplete="off" required />
 			</Field>
-			<Field label="Passkey name" for="passkey-name" hint="Where this passkey lives.">
+			<Field label={m.setup_name_label()} for="passkey-name" hint={m.common_passkey_name_hint()}>
 				<Input
 					id="passkey-name"
 					bind:value={name}
-					placeholder="Laptop, phone, security key…"
+					placeholder={m.common_passkey_name_placeholder()}
 					autocomplete="off"
 					required
 				/>
 			</Field>
 			<Button variant="primary" size="lg" block type="submit" loading={busy} disabled={!supported}>
-				Register passkey
+				{m.setup_register()}
 			</Button>
 			{#if !supported}
 				<Text as="p" tone="danger" size="sm" role="alert">
-					This browser does not support passkeys. Try a current Safari, Chrome, Edge or Firefox.
+					{m.common_passkeys_unsupported()}
 				</Text>
 			{:else if error}
 				<Text as="p" tone="danger" size="sm" role="alert">{error}</Text>

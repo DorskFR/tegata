@@ -93,7 +93,7 @@ mod tests {
     #[tokio::test]
     async fn pkcs12_round_trips() {
         let dir = std::env::temp_dir().join(format!("tegata-test-{}", Uuid::new_v4()));
-        let ca = LocalCa::open(&dir, "test ca").await.unwrap();
+        let ca = LocalCa::open(&dir, "test ca", crate::clock::system()).await.unwrap();
         let issued = ca.issue("phone", time::Duration::days(30)).await.unwrap();
         let p12 = pkcs12(&issued, "phone", "abcd-efgh").unwrap();
 

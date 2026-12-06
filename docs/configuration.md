@@ -14,6 +14,7 @@ flags: `tegata --help` lists them.
 | `TEGATA_SETUP_TOKEN` | random, in `<data dir>/setup-token` | Token needed to register the first passkey. Must not be empty |
 | `TEGATA_SESSION_HOURS` | `12` | Admin session lifetime |
 | `TEGATA_SHUTDOWN_DELAY_SECONDS` | `5` | How long tegata keeps serving after SIGTERM, so a proxy calling `/authz` can drop the endpoint first |
+| `TEGATA_FEEDBACK_URL` | | [hmm](https://github.com/DorskFR/hmm) server for the feedback panel. Unset hides the panel |
 
 ## Backend
 

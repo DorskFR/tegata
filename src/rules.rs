@@ -6,7 +6,7 @@ use crate::app::App;
 use crate::authz::xfcc_hash;
 use crate::error::{ApiError, ApiResult};
 use crate::model::{AppRule, CertState, DeviceView, State};
-use crate::util::now;
+use time::OffsetDateTime;
 
 /// Fingerprint of the client certificate behind an admin request, from the gateway's
 /// `x-forwarded-client-cert`. `None` when tegata is reached without a gateway.
@@ -37,9 +37,8 @@ pub enum CallerDevice<'a> {
     Device { name: &'a str, groups: &'a [String] },
 }
 
-pub fn caller_device<'a>(state: &'a State, caller: &Caller) -> CallerDevice<'a> {
+pub fn caller_device<'a>(state: &'a State, caller: &Caller, t: OffsetDateTime) -> CallerDevice<'a> {
     let Some(fingerprint) = &caller.0 else { return CallerDevice::Unidentified };
-    let t = now();
     state
         .devices
         .iter()
@@ -108,7 +107,7 @@ impl App {
         let own = self.own_host()?;
         let rule = state.apps.iter().find(|a| a.host == own).filter(|r| r.restricted)?;
         let allowed = rule.groups.join(", ");
-        match caller_device(state, caller) {
+        match caller_device(state, caller, self.clock.now()) {
             CallerDevice::Unidentified => None,
             CallerDevice::Device { groups, .. } if rule.admits(groups) => None,
             CallerDevice::Device { name, .. } => Some(format!(

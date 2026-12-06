@@ -14,6 +14,7 @@
 	} from '@dorsk/tsumikit';
 	import { ApiError, api, type Passkey } from '#lib/api';
 	import { registerPasskey } from '#lib/passkeys';
+	import { m } from '#paraglide/messages.js';
 
 	let passkeys = $state<Passkey[] | null>(null);
 	let loadError = $state('');
@@ -29,7 +30,7 @@
 			passkeys = await api.passkeys.list();
 			loadError = '';
 		} catch (e) {
-			loadError = e instanceof Error ? e.message : 'Could not load passkeys.';
+			loadError = e instanceof Error ? e.message : m.passkeys_load_failed();
 		}
 	}
 	$effect(() => {
@@ -45,7 +46,7 @@
 	async function add(e: SubmitEvent) {
 		e.preventDefault();
 		if (!addName.trim()) {
-			addError = 'Give the passkey a name.';
+			addError = m.passkeys_name_required();
 			return;
 		}
 		addBusy = true;
@@ -53,10 +54,10 @@
 		try {
 			await registerPasskey(addName.trim());
 			addOpen = false;
-			toasts.ok('Passkey added');
+			toasts.ok(m.passkeys_added_toast());
 			await refresh();
 		} catch (err) {
-			addError = err instanceof Error ? err.message : 'Could not add the passkey.';
+			addError = err instanceof Error ? err.message : m.passkeys_add_failed();
 		} finally {
 			addBusy = false;
 		}
@@ -67,11 +68,11 @@
 		removeBusy = true;
 		try {
 			await api.passkeys.remove(removing.id);
-			toasts.ok(`Removed ${removing.name}`);
+			toasts.ok(m.passkeys_removed({ name: removing.name }));
 			removing = null;
 			await refresh();
 		} catch (e) {
-			toasts.error(e instanceof ApiError ? e.message : 'Could not remove the passkey.');
+			toasts.error(e instanceof ApiError ? e.message : m.passkeys_remove_failed());
 		} finally {
 			removeBusy = false;
 		}
@@ -79,28 +80,28 @@
 </script>
 
 <svelte:head>
-	<title>Passkeys · tegata</title>
+	<title>{m.passkeys_page_title()}</title>
 </svelte:head>
 
 <div class="page">
 	<header class="head">
 		<div>
-			<Heading level={1} size="xl">Passkeys</Heading>
-			<Text as="p" tone="muted">Every passkey here can sign in and manage devices.</Text>
+			<Heading level={1} size="xl">{m.passkeys_title()}</Heading>
+			<Text as="p" tone="muted">{m.passkeys_intro()}</Text>
 		</div>
-		<Button variant="primary" onclick={openAdd}>Add passkey</Button>
+		<Button variant="primary" onclick={openAdd}>{m.passkeys_add()}</Button>
 	</header>
 
 	{#if loadError}
 		<EmptyState
 			tone="danger"
-			title="Could not load passkeys"
+			title={m.passkeys_load_failed_title()}
 			description={loadError}
-			actionLabel="Retry"
+			actionLabel={m.common_retry()}
 			onAction={refresh}
 		/>
 	{:else if passkeys === null}
-		<EmptyState loading title="Loading passkeys" />
+		<EmptyState loading title={m.passkeys_loading()} />
 	{:else}
 		<ul class="list">
 			{#each passkeys as pk (pk.id)}
@@ -110,22 +111,19 @@
 							<div class="info">
 								<Text weight="medium">{pk.name}</Text>
 								<Text size="sm" tone="muted">
-									Added <Timestamp
-										value={pk.created_at}
-										mode="date"
-										details={false}
-										tone="inherit"
-									/>
+									{m.passkeys_added()}
+									<Timestamp value={pk.created_at} mode="date" details={false} tone="inherit" />
 									·
 									{#if pk.last_used_at}
-										last used <Timestamp
+										{m.passkeys_last_used()}
+										<Timestamp
 											value={pk.last_used_at}
 											mode="relative"
 											details={false}
 											tone="inherit"
 										/>
 									{:else}
-										never used
+										{m.passkeys_never_used()}
 									{/if}
 								</Text>
 							</div>
@@ -134,10 +132,10 @@
 								size="sm"
 								hoverDanger
 								disabled={passkeys.length < 2}
-								title={passkeys.length < 2 ? 'The last passkey cannot be removed' : undefined}
+								title={passkeys.length < 2 ? m.passkeys_last_cannot_remove() : undefined}
 								onclick={() => (removing = pk)}
 							>
-								Remove
+								{m.common_remove()}
 							</Button>
 						</div>
 					</Card>
@@ -146,20 +144,24 @@
 		</ul>
 		{#if passkeys.length < 2}
 			<Text as="p" size="sm" tone="muted">
-				Add a second passkey before removing this one, so you cannot lock yourself out.
+				{m.passkeys_add_second()}
 			</Text>
 		{/if}
 	{/if}
 </div>
 
-<Modal title="Add passkey" bind:open={addOpen} busy={addBusy} size="sm">
+<Modal title={m.passkeys_add()} bind:open={addOpen} busy={addBusy} size="sm">
 	{#snippet body()}
 		<form id="add-passkey" class="form" onsubmit={add}>
-			<Field label="Name" for="new-passkey-name" hint="Where this passkey lives.">
+			<Field
+				label={m.passkeys_name_label()}
+				for="new-passkey-name"
+				hint={m.common_passkey_name_hint()}
+			>
 				<Input
 					id="new-passkey-name"
 					bind:value={addName}
-					placeholder="Laptop, phone, security key…"
+					placeholder={m.common_passkey_name_placeholder()}
 					autocomplete="off"
 					required
 				/>
@@ -170,17 +172,21 @@
 		</form>
 	{/snippet}
 	{#snippet footer()}
-		<Button variant="ghost" onclick={() => (addOpen = false)} disabled={addBusy}>Cancel</Button>
-		<Button variant="primary" type="submit" form="add-passkey" loading={addBusy}>Register</Button>
+		<Button variant="ghost" onclick={() => (addOpen = false)} disabled={addBusy}
+			>{m.common_cancel()}</Button
+		>
+		<Button variant="primary" type="submit" form="add-passkey" loading={addBusy}
+			>{m.passkeys_register()}</Button
+		>
 	{/snippet}
 </Modal>
 
 <ConfirmModal
 	open={removing !== null}
-	title="Remove passkey?"
-	message={`"${removing?.name ?? ''}" will no longer be able to sign in.`}
+	title={m.passkeys_remove_title()}
+	message={m.passkeys_remove_message({ name: removing?.name ?? '' })}
 	tone="danger"
-	confirmLabel="Remove"
+	confirmLabel={m.common_remove()}
 	busy={removeBusy}
 	onconfirm={remove}
 	oncancel={() => (removing = null)}

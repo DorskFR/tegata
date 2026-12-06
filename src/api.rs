@@ -19,13 +19,14 @@ pub async fn session(State(app): State<AppState>, jar: CookieJar) -> Json<Value>
         "authenticated": is_signed_in(&app, &jar).await,
         "setup_required": setup_required,
         "rp_name": app.settings.rp_name,
+        "feedback_url": app.settings.feedback_url,
     }))
 }
 
 pub async fn config(State(app): State<AppState>, _: Admin, caller: Caller) -> Json<Value> {
     let s = &app.settings;
     let state = app.db.read();
-    let this_device = match caller_device(&state, &caller) {
+    let this_device = match caller_device(&state, &caller, app.clock.now()) {
         CallerDevice::Unidentified => Value::Null,
         CallerDevice::Foreign => json!({ "name": null }),
         CallerDevice::Device { name, groups } => json!({ "name": name, "groups": groups }),

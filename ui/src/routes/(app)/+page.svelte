@@ -21,6 +21,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { revocationPending } from '#lib/devices';
 	import { formatDate, relativeTime, shortFingerprint } from '#lib/format';
+	import { m } from '#paraglide/messages.js';
 
 	let devices = $state<Device[] | null>(null);
 	let config = $state<Config | null>(null);
@@ -45,7 +46,7 @@
 				await goto(resolve('/login'));
 				return;
 			}
-			loadError = e instanceof Error ? e.message : 'Could not load devices.';
+			loadError = e instanceof Error ? e.message : m.devices_load_failed();
 		}
 	}
 
@@ -53,7 +54,7 @@
 		refresh();
 		api.config().then(
 			(c) => (config = c),
-			(e: unknown) => toasts.error(e instanceof Error ? e.message : 'Could not load config.')
+			(e: unknown) => toasts.error(e instanceof Error ? e.message : m.devices_config_failed())
 		);
 	});
 
@@ -90,7 +91,7 @@
 		if (!device) return;
 		const save = async (confirmed: boolean) => {
 			await api.devices.setGroups(device.id, groups, confirmed);
-			toasts.ok(`Updated groups of ${device.name}`);
+			toasts.ok(m.devices_groups_updated({ name: device.name }));
 			await refresh();
 		};
 		groupsBusy = true;
@@ -116,7 +117,11 @@
 				? await api.devices.rotate(dialogDevice.id, values.validity_days)
 				: await api.devices.create(values);
 			panel = created;
-			toasts.ok(dialogDevice ? 'Rotation started' : `Created ${created.device.name}`);
+			toasts.ok(
+				dialogDevice
+					? m.devices_rotation_started()
+					: m.devices_created({ name: created.device.name })
+			);
 			await refresh();
 		} finally {
 			dialogBusy = false;
@@ -129,7 +134,7 @@
 			panel = await api.devices.newEnrollment(device.id);
 			await refresh();
 		} catch (e) {
-			toasts.error(e instanceof Error ? e.message : 'Could not create a new link.');
+			toasts.error(e instanceof Error ? e.message : m.devices_new_link_failed());
 		} finally {
 			pendingAction = null;
 		}
@@ -143,22 +148,19 @@
 			if (kind === 'revoke') {
 				const revoked = await api.devices.revoke(device.id);
 				if (revocationPending(revoked)) {
-					toasts.info(
-						`Revoked ${device.name} in tegata, but the CA has not confirmed it yet, so it is not on the CRL. tegata retries every minute.`,
-						10000
-					);
+					toasts.info(m.devices_revoked_pending({ name: device.name }), 10000);
 				} else {
-					toasts.ok(`Revoked ${device.name}`);
+					toasts.ok(m.devices_revoked({ name: device.name }));
 				}
 			} else {
 				await api.devices.remove(device.id);
-				toasts.ok(`Deleted ${device.name}`);
+				toasts.ok(m.devices_deleted({ name: device.name }));
 				if (panel?.device.id === device.id) panel = null;
 			}
 			confirm = null;
 			await refresh();
 		} catch (e) {
-			toasts.error(e instanceof Error ? e.message : 'The action failed.');
+			toasts.error(e instanceof Error ? e.message : m.devices_action_failed());
 		} finally {
 			confirmBusy = false;
 		}
@@ -187,18 +189,18 @@
 </script>
 
 <svelte:head>
-	<title>Devices · tegata</title>
+	<title>{m.devices_page_title()}</title>
 </svelte:head>
 
 <div class="page">
 	<header class="head">
 		<div>
-			<Heading level={1} size="xl">Devices</Heading>
+			<Heading level={1} size="xl">{m.devices_title()}</Heading>
 			<Text as="p" tone="muted">
-				Client certificates for your devices. Each one can be rotated or revoked at any time.
+				{m.devices_intro()}
 			</Text>
 		</div>
-		<Button variant="primary" onclick={openCreate} disabled={!config}>New device</Button>
+		<Button variant="primary" onclick={openCreate} disabled={!config}>{m.devices_new()}</Button>
 	</header>
 
 	{#if panel && panelDevice}
@@ -212,18 +214,18 @@
 	{#if loadError}
 		<EmptyState
 			tone="danger"
-			title="Could not load devices"
+			title={m.devices_load_failed_title()}
 			description={loadError}
-			actionLabel="Retry"
+			actionLabel={m.common_retry()}
 			onAction={refresh}
 		/>
 	{:else if devices === null}
-		<EmptyState loading title="Loading devices" />
+		<EmptyState loading title={m.devices_loading()} />
 	{:else if devices.length === 0}
 		<EmptyState
-			title="No devices yet"
-			description="Create the first device to get an enrollment link and QR code."
-			actionLabel="New device"
+			title={m.devices_empty_title()}
+			description={m.devices_empty_description()}
+			actionLabel={m.devices_new()}
 			onAction={openCreate}
 		/>
 	{:else}
@@ -235,7 +237,7 @@
 						<Text weight="medium" truncate>{d.name}</Text>
 						<Text size="sm" tone="muted" truncate>{d.owner}</Text>
 						{#if d.groups.length}
-							<ul class="groups" aria-label="Groups">
+							<ul class="groups" aria-label={m.devices_groups_label()}>
 								{#each d.groups as g (g)}
 									<li><GroupBadge group={g} size="xs" /></li>
 								{/each}
@@ -245,30 +247,28 @@
 					<div class="cell status">
 						<StatusBadge status={d.status} />
 						{#if d.rotation}
-							<Text size="xs" tone="muted">rotation waiting</Text>
+							<Text size="xs" tone="muted">{m.devices_rotation_waiting()}</Text>
 						{/if}
 						{#if revocationPending(d)}
-							<Badge
-								tone="warn"
-								size="sm"
-								title="The CA has not confirmed the revocation, so the certificate is not on the CRL yet. tegata retries every minute."
-							>
-								CA confirmation pending
+							<Badge tone="warn" size="sm" title={m.devices_ca_pending_title()}>
+								{m.devices_ca_pending()}
 							</Badge>
 						{/if}
 					</div>
 					<div class="cell expiry">
-						<span class="label">Expires</span>
+						<span class="label">{m.devices_expires()}</span>
 						{#if cert}
 							<Text size="sm" title={formatDate(cert.not_after)}>
-								{d.status === 'expired' ? 'expired ' : ''}{relativeTime(cert.not_after)}
+								{d.status === 'expired'
+									? m.devices_expired_time({ time: relativeTime(cert.not_after) })
+									: relativeTime(cert.not_after)}
 							</Text>
 						{:else}
 							<Text size="sm" tone="faint">—</Text>
 						{/if}
 					</div>
 					<div class="cell seen">
-						<span class="label">Last seen</span>
+						<span class="label">{m.devices_last_seen()}</span>
 						{#if d.last_seen}
 							<Text size="sm">
 								<Timestamp value={d.last_seen.at} mode="relative" details={false} tone="inherit" />
@@ -277,21 +277,22 @@
 								{/if}
 							</Text>
 						{:else}
-							<Text size="sm" tone="faint">never</Text>
+							<Text size="sm" tone="faint">{m.devices_never()}</Text>
 						{/if}
 						{#if d.stale}
 							<Badge
 								tone="warn"
 								size="sm"
-								title="In use but no traffic for {config?.stale_days ??
-									'many'} days: revoke it if the device is gone"
+								title={m.devices_stale_title({
+									days: config?.stale_days ?? m.devices_stale_many()
+								})}
 							>
-								not seen for {config?.stale_days ?? 'many'}+ days
+								{m.devices_stale({ days: config?.stale_days ?? m.devices_stale_many() })}
 							</Badge>
 						{/if}
 					</div>
 					<div class="cell fp">
-						<span class="label">Fingerprint</span>
+						<span class="label">{m.devices_fingerprint()}</span>
 						{#if cert}
 							<span class="fp-value">
 								<Text mono size="xs" title={cert.fingerprint_sha256}>
@@ -299,7 +300,7 @@
 								</Text>
 								<CopyButton
 									text={cert.fingerprint_sha256}
-									label="Copy fingerprint"
+									label={m.devices_copy_fingerprint()}
 									box="xs"
 									variant="ghost"
 								/>
@@ -311,13 +312,15 @@
 					<div class="cell actions">
 						{#if hasPendingCert(d)}
 							<Button size="sm" onclick={() => newLink(d)} loading={pendingAction === d.id}>
-								New link
+								{m.devices_new_link()}
 							</Button>
 						{/if}
-						<Button size="sm" variant="ghost" onclick={() => openGroups(d)}>Edit groups</Button>
+						<Button size="sm" variant="ghost" onclick={() => openGroups(d)}
+							>{m.devices_edit_groups()}</Button
+						>
 						{#if d.status !== 'revoked'}
 							<Button size="sm" variant="ghost" onclick={() => openRotate(d)} disabled={!config}>
-								Rotate
+								{m.devices_rotate()}
 							</Button>
 						{/if}
 						{#if canRevoke(d)}
@@ -327,7 +330,7 @@
 								hoverDanger
 								onclick={() => (confirm = { kind: 'revoke', device: d })}
 							>
-								Revoke
+								{m.devices_revoke()}
 							</Button>
 						{/if}
 						{#if canDelete(d)}
@@ -337,7 +340,7 @@
 								hoverDanger
 								onclick={() => (confirm = { kind: 'delete', device: d })}
 							>
-								Delete
+								{m.devices_delete()}
 							</Button>
 						{/if}
 					</div>
@@ -366,12 +369,12 @@
 
 <ConfirmModal
 	open={confirm !== null}
-	title={confirm?.kind === 'delete' ? 'Delete device?' : 'Revoke certificate?'}
+	title={confirm?.kind === 'delete' ? m.devices_delete_title() : m.devices_revoke_title()}
 	message={confirm?.kind === 'delete'
-		? `"${confirm?.device.name ?? ''}" and its certificate history will be removed.`
-		: `"${confirm?.device.name ?? ''}" will lose access as soon as the revocation list is picked up. This cannot be undone.`}
+		? m.devices_delete_message({ name: confirm?.device.name ?? '' })
+		: m.devices_revoke_message({ name: confirm?.device.name ?? '' })}
 	tone="danger"
-	confirmLabel={confirm?.kind === 'delete' ? 'Delete' : 'Revoke'}
+	confirmLabel={confirm?.kind === 'delete' ? m.devices_delete() : m.devices_revoke()}
 	busy={confirmBusy}
 	onconfirm={runConfirm}
 	oncancel={() => (confirm = null)}

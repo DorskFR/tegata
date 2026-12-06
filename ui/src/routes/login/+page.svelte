@@ -3,6 +3,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { loginWithPasskey, passkeysSupported } from '#lib/passkeys';
+	import { m } from '#paraglide/messages.js';
 
 	let busy = $state(false);
 	let error = $state('');
@@ -16,7 +17,7 @@
 			await invalidateAll();
 			await goto(resolve('/(app)'));
 		} catch (e) {
-			error = e instanceof Error ? e.message : 'Sign-in failed.';
+			error = e instanceof Error ? e.message : m.passkey_sign_in_failed();
 		} finally {
 			busy = false;
 		}
@@ -24,15 +25,15 @@
 </script>
 
 <svelte:head>
-	<title>Sign in · tegata</title>
+	<title>{m.login_page_title()}</title>
 </svelte:head>
 
 <div class="center-card">
 	<Card padding="lg">
 		<div class="col">
 			<div>
-				<Heading level={1} size="xl">Sign in</Heading>
-				<Text as="p" tone="muted">Use the passkey you registered for this server.</Text>
+				<Heading level={1} size="xl">{m.login_title()}</Heading>
+				<Text as="p" tone="muted">{m.login_intro()}</Text>
 			</div>
 			<Button
 				variant="primary"
@@ -42,11 +43,11 @@
 				loading={busy}
 				disabled={!supported}
 			>
-				Sign in with passkey
+				{m.login_button()}
 			</Button>
 			{#if !supported}
 				<Text as="p" tone="danger" size="sm" role="alert">
-					This browser does not support passkeys. Try a current Safari, Chrome, Edge or Firefox.
+					{m.common_passkeys_unsupported()}
 				</Text>
 			{:else if error}
 				<Text as="p" tone="danger" size="sm" role="alert">{error}</Text>

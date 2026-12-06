@@ -2,16 +2,13 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
-pub fn now() -> OffsetDateTime {
-    OffsetDateTime::now_utc().replace_nanosecond(0).unwrap_or_else(|_| OffsetDateTime::now_utc())
-}
+use crate::clock::SharedClock;
 
 pub fn random_token() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
@@ -51,39 +48,42 @@ pub struct Failures {
     max: u32,
     window: Duration,
     tracked: usize,
-    seen: Mutex<HashMap<Option<IpAddr>, (Instant, u32)>>,
-}
-
-impl Default for Failures {
-    fn default() -> Self {
-        Self::new(10, Duration::from_mins(15), 10_000)
-    }
+    clock: SharedClock,
+    seen: Mutex<HashMap<Option<IpAddr>, (OffsetDateTime, u32)>>,
 }
 
 impl Failures {
-    pub fn new(max: u32, window: Duration, tracked: usize) -> Self {
-        Self { max, window, tracked, seen: Mutex::default() }
+    pub fn new(clock: SharedClock) -> Self {
+        Self::with_limits(clock, 10, Duration::minutes(15), 10_000)
     }
 
-    fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<Option<IpAddr>, (Instant, u32)>> {
+    pub fn with_limits(clock: SharedClock, max: u32, window: Duration, tracked: usize) -> Self {
+        Self { max, window, tracked, clock, seen: Mutex::default() }
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<Option<IpAddr>, (OffsetDateTime, u32)>> {
         self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn live(&self, since: OffsetDateTime) -> bool {
+        self.clock.now() - since < self.window
     }
 
     pub fn blocked(&self, address: Option<IpAddr>) -> bool {
         let address = address.map(kagi::network);
         self.seen()
             .get(&address)
-            .is_some_and(|(since, count)| since.elapsed() < self.window && *count >= self.max)
+            .is_some_and(|(since, count)| self.live(*since) && *count >= self.max)
     }
 
     pub fn record(&self, address: Option<IpAddr>) {
         let address = address.map(kagi::network);
         let mut seen = self.seen();
-        seen.retain(|_, (since, _)| since.elapsed() < self.window);
+        seen.retain(|_, (since, _)| self.live(*since));
         if seen.len() >= self.tracked && !seen.contains_key(&address) {
             return;
         }
-        seen.entry(address).or_insert_with(|| (Instant::now(), 0)).1 += 1;
+        seen.entry(address).or_insert_with(|| (self.clock.now(), 0)).1 += 1;
     }
 }
 
@@ -123,6 +123,20 @@ mod tests {
         assert_eq!(normalize_serial("0A:0b:FF"), "0a:0b:ff");
         assert_eq!(normalize_serial("00:0a:0b"), "0a:0b");
         assert_eq!(normalize_serial("a0b"), "0a:0b");
+    }
+
+    #[test]
+    fn failures_block_an_address_until_the_window_passes() {
+        let clock = crate::clock::FakeClock::starting_now();
+        let failures = Failures::with_limits(clock.clone(), 2, Duration::minutes(15), 10);
+        let (a, b) = (Some(IpAddr::from([192, 0, 2, 1])), Some(IpAddr::from([198, 51, 100, 1])));
+        failures.record(a);
+        assert!(!failures.blocked(a));
+        failures.record(a);
+        assert!(failures.blocked(a));
+        assert!(!failures.blocked(b), "an address only blocks itself");
+        clock.advance(Duration::minutes(15));
+        assert!(!failures.blocked(a));
     }
 
     #[test]

@@ -11,7 +11,9 @@ export default ts.config(
 	prettier,
 	...svelte.configs.prettier,
 	{
-		languageOptions: { globals: { ...globals.browser, ...globals.node } }
+		languageOptions: {
+			globals: { ...globals.browser, ...globals.node, __UI_VERSION__: 'readonly' }
+		}
 	},
 	{
 		files: ['**/*.svelte', '**/*.svelte.ts'],
@@ -19,5 +21,5 @@ export default ts.config(
 			parserOptions: { projectService: true, extraFileExtensions: ['.svelte'], parser: ts.parser }
 		}
 	},
-	{ ignores: ['build/', '.svelte-kit/', 'node_modules/'] }
+	{ ignores: ['build/', '.svelte-kit/', 'node_modules/', 'src/lib/paraglide/'] }
 );

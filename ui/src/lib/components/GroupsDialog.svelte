@@ -2,7 +2,7 @@
 	import { Button, Field, Modal } from '@dorsk/tsumikit';
 	import type { Device } from '#lib/api';
 	import { api } from '#lib/api';
-	import { GROUP_HINT } from '#lib/groups';
+	import { m } from '#paraglide/messages.js';
 	import GroupsInput from './GroupsInput.svelte';
 
 	let {
@@ -41,18 +41,23 @@
 			await onsubmit(groups);
 			open = false;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Something went wrong.';
+			error = err instanceof Error ? err.message : m.common_something_went_wrong();
 		}
 	}
 </script>
 
-<Modal title={`Groups of ${device?.name ?? 'device'}`} bind:open {busy} size="sm">
+<Modal
+	title={m.groups_dialog_title({ name: device?.name ?? m.common_device_fallback() })}
+	bind:open
+	{busy}
+	size="sm"
+>
 	{#snippet body()}
 		<form id="groups-form" class="form" onsubmit={submit}>
 			<Field
-				label="Groups"
+				label={m.groups_dialog_label()}
 				for="groups-input"
-				hint={`Restricted apps let this device in when it shares one of their groups. ${GROUP_HINT}`}
+				hint={`${m.groups_dialog_hint()} ${m.groups_hint()}`}
 			>
 				<GroupsInput bind:this={input} id="groups-input" bind:value={groups} {suggestions} />
 			</Field>
@@ -62,8 +67,12 @@
 		</form>
 	{/snippet}
 	{#snippet footer()}
-		<Button variant="ghost" onclick={() => (open = false)} disabled={busy}>Cancel</Button>
-		<Button variant="primary" type="submit" form="groups-form" loading={busy}>Save</Button>
+		<Button variant="ghost" onclick={() => (open = false)} disabled={busy}
+			>{m.common_cancel()}</Button
+		>
+		<Button variant="primary" type="submit" form="groups-form" loading={busy}
+			>{m.common_save()}</Button
+		>
 	{/snippet}
 </Modal>
 

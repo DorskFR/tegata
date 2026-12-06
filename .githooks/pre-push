@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cd ui
+npm run check
+npm test

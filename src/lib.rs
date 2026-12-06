@@ -5,6 +5,7 @@ pub mod authz;
 pub mod bundle;
 pub mod ca;
 pub mod ceremonies;
+pub mod clock;
 pub mod config;
 pub mod db;
 pub mod enroll;
@@ -31,8 +32,10 @@ pub use crate::app::{App, AppState};
 use crate::error::ApiError;
 
 pub fn router(app: AppState) -> Router {
-    let csp = HeaderValue::from_str(&web::content_security_policy())
-        .unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
+    let csp = HeaderValue::from_str(&web::content_security_policy(
+        app.settings.feedback_origin().as_deref(),
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
     let api = Router::new()
         .route("/session", get(api::session))
         .route("/config", get(api::config))
@@ -60,6 +63,7 @@ pub fn router(app: AppState) -> Router {
         .route("/ca.crt", get(api::ca_pem))
         .route("/crl.pem", get(api::crl_pem))
         .route("/healthz", get(ready))
+        .route("/version", get(version))
         .fallback(web::serve)
         .layer(middleware::from_fn(move |req, next| security_headers(csp.clone(), req, next)))
         .layer(tower_http::trace::TraceLayer::new_for_http())
@@ -81,6 +85,10 @@ async fn ready(State(app): State<AppState>) -> Response {
     } else {
         (axum::http::StatusCode::SERVICE_UNAVAILABLE, "state is stale").into_response()
     }
+}
+
+async fn version() -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }))
 }
 
 /// Rejects state-changing API calls that do not come from the app's own origin.

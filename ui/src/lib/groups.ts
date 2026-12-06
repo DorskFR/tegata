@@ -1,7 +1,6 @@
 import { avatarHue } from '@dorsk/tsumikit';
 
 export const GROUP_PATTERN = /^[a-z0-9_-]+$/;
-export const GROUP_HINT = 'Lowercase letters, digits, - and _.';
 
 export function normalizeGroup(raw: string): string | null {
 	const g = raw.trim().toLowerCase();

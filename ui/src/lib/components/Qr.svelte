@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { encode } from 'uqr';
+	import { m } from '#paraglide/messages.js';
 
-	let { value, label = 'QR code' }: { value: string; label?: string } = $props();
+	let { value, label = m.qr_label() }: { value: string; label?: string } = $props();
 
 	const qr = $derived(encode(value, { ecc: 'M', border: 2 }));
 	const path = $derived.by(() => {

@@ -1,10 +1,11 @@
 import { createPasskey, getPasskey, passkeyError, passkeysSupported } from '@dorsk/kagi';
 import { ApiError, api } from './api';
+import { m } from './paraglide/messages.js';
 
 export { passkeysSupported };
 
 async function ceremony<T>(run: () => Promise<T>, fallback: string): Promise<T> {
-	if (!passkeysSupported()) throw new Error('This browser does not support passkeys.');
+	if (!passkeysSupported()) throw new Error(m.passkey_unsupported());
 	try {
 		return await run();
 	} catch (e) {
@@ -16,14 +17,14 @@ async function ceremony<T>(run: () => Promise<T>, fallback: string): Promise<T> 
 export function loginWithPasskey(): Promise<void> {
 	return ceremony(async () => {
 		const credential = await getPasskey(await api.auth.loginStart());
-		if (!credential) throw new Error('No passkey was chosen.');
+		if (!credential) throw new Error(m.passkey_none_chosen());
 		await api.auth.loginFinish(credential);
-	}, 'Sign-in failed.');
+	}, m.passkey_sign_in_failed());
 }
 
 export function registerPasskey(name: string, setupToken?: string): Promise<void> {
 	return ceremony(async () => {
 		const credential = await createPasskey(await api.auth.registerStart(name, setupToken));
 		await api.auth.registerFinish(credential);
-	}, 'Adding the passkey failed.');
+	}, m.passkey_add_failed());
 }

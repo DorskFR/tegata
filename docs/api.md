@@ -36,7 +36,12 @@ all, and
 the window. Other addresses are never affected.
 
 ```ts
-type Session = { authenticated: boolean; setup_required: boolean; rp_name: string };
+type Session = {
+  authenticated: boolean;
+  setup_required: boolean;
+  rp_name: string;
+  feedback_url: string | null; // TEGATA_FEEDBACK_URL
+};
 type Passkey = { id: string; name: string; created_at: string; last_used_at: string | null };
 ```
 
@@ -152,5 +157,6 @@ link. A token works for one download and expires after `enrollment_minutes`.
 |---|---|---|
 | GET | `/ca.crt` | CA certificate, PEM |
 | GET | `/crl.pem` | current CRL, PEM |
-| GET | `/healthz` | `ok` |
+| GET | `/healthz` | `ok`; `503` while the state is too old to decide on |
+| GET | `/version` | `{"version":"0.12.0"}` |
 | any | `/authz/*` | Envoy ext_authz check on the separate `TEGATA_AUTHZ_LISTEN` port (default `:8081`): `200` for an active device cert, `403` otherwise |
