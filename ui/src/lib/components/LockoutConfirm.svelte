@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { ConfirmModal } from '@dorsk/tsumikit';
+	import { m } from '#paraglide/messages.js';
 
 	let {
 		pending = $bindable(null)
@@ -23,10 +24,10 @@
 
 <ConfirmModal
 	open={pending !== null}
-	title="Lock yourself out of tegata?"
-	message={`${pending?.message ?? ''} Afterwards this browser gets a refusal page here, and only another allowed device can undo it.`}
+	title={m.lockout_title()}
+	message={m.lockout_message({ message: pending?.message ?? '' })}
 	tone="danger"
-	confirmLabel="Apply anyway"
+	confirmLabel={m.lockout_confirm()}
 	{busy}
 	onconfirm={confirm}
 	oncancel={() => (pending = null)}

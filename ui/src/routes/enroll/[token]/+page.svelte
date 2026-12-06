@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { Button, Callout, Card, EmptyState, Heading, Text } from '@dorsk/tsumikit';
 	import { enrollFileUrl } from '#lib/api';
+	import Markup from '#lib/components/Markup.svelte';
 	import { formatDate, relativeTime } from '#lib/format';
 	import { detectPlatform } from '#lib/platform';
+	import { m } from '#paraglide/messages.js';
 
 	let { data } = $props();
 
@@ -21,44 +23,42 @@
 </script>
 
 <svelte:head>
-	<title>Install certificate · tegata</title>
+	<title>{m.enroll_page_title()}</title>
 </svelte:head>
 
 <div class="wrap">
 	{#if data.error}
 		<EmptyState
 			tone="danger"
-			title="Could not reach the server"
+			title={m.enroll_unreachable_title()}
 			description={data.error}
-			actionLabel="Try again"
+			actionLabel={m.enroll_try_again()}
 			onAction={() => location.reload()}
 		/>
 	{:else if !data.info || expired}
 		<EmptyState
 			tone="warn"
-			title="This link has expired or was already used"
-			description="Each enrollment link works once and for a short time. Ask the person who sent it for a new one."
+			title={m.enroll_gone_title()}
+			description={m.enroll_gone_description()}
 		/>
 	{:else}
 		<Card padding="lg">
 			<div class="col">
 				<div>
-					<Text variant="eyebrow" tone="muted">Certificate for</Text>
+					<Text variant="eyebrow" tone="muted">{m.enroll_certificate_for()}</Text>
 					<Heading level={1} size="xl" wrap="balance">{data.info.device_name}</Heading>
 					<Text as="p" tone="muted" size="sm" title={formatDate(data.info.expires_at)}>
-						Link expires {relativeTime(data.info.expires_at, now)}
+						{m.enroll_link_expires({ time: relativeTime(data.info.expires_at, now) })}
 					</Text>
 				</div>
 
 				{#if used}
-					<Callout tone="ok" title="Download started">
-						If nothing happened, the link may already be used up. Ask for a new one rather than
-						reloading.
+					<Callout tone="ok" title={m.enroll_used_title()}>
+						{m.enroll_used_body()}
 					</Callout>
 				{:else}
 					<Callout tone="warn">
-						Downloading uses this link up. Make sure you are on the device that should get the
-						certificate, and have the password from the admin screen ready.
+						{m.enroll_warning()}
 					</Callout>
 				{/if}
 
@@ -71,7 +71,7 @@
 						block
 						onclick={() => (used = true)}
 					>
-						{applePrimary ? 'Install profile' : 'Download certificate (.p12)'}
+						{applePrimary ? m.enroll_install_profile() : m.enroll_download_p12()}
 					</Button>
 					<Button
 						as="a"
@@ -81,51 +81,32 @@
 						block
 						onclick={() => (used = true)}
 					>
-						{applePrimary ? 'Download .p12 instead' : 'Install Apple profile instead'}
+						{applePrimary ? m.enroll_download_p12_instead() : m.enroll_install_apple_instead()}
 					</Button>
 				</div>
 
 				<div class="hints">
-					<Heading level={2} size="md">How to install</Heading>
+					<Heading level={2} size="md">{m.enroll_howto_title()}</Heading>
 					<Text as="p" size="sm" tone="muted">
-						Both files are protected by the password shown on the admin screen next to the QR code.
-						It is not stored anywhere else.
+						{m.enroll_howto_intro()}
 					</Text>
 					{#if platform === 'apple'}
 						<ol>
-							<li>Tap <strong>Install profile</strong> and allow the download.</li>
-							<li>
-								iPhone or iPad: open <strong>Settings</strong>, tap
-								<strong>Profile Downloaded</strong>, then <strong>Install</strong>. Mac: open
-								<strong>System Settings → Privacy &amp; Security → Profiles</strong>.
-							</li>
-							<li>Enter the certificate password when asked.</li>
+							<li><Markup parts={m.enroll_apple_step_download.parts()} /></li>
+							<li><Markup parts={m.enroll_apple_step_install.parts()} /></li>
+							<li>{m.enroll_step_password()}</li>
 						</ol>
 					{:else if platform === 'android'}
 						<ol>
-							<li>Download the .p12 file.</li>
-							<li>
-								Open <strong
-									>Settings → Security → Encryption &amp; credentials → Install a certificate → VPN
-									&amp; app user certificate</strong
-								> and pick the file.
-							</li>
-							<li>Enter the certificate password and give it a name.</li>
+							<li>{m.enroll_step_download_p12()}</li>
+							<li><Markup parts={m.enroll_android_step_install.parts()} /></li>
+							<li>{m.enroll_android_step_password()}</li>
 						</ol>
 					{:else}
 						<ol>
-							<li>Download the .p12 file.</li>
-							<li>
-								Chrome and Edge: <strong
-									>Settings → Privacy and security → Security → Manage certificates → Your
-									certificates → Import</strong
-								>. Firefox:
-								<strong
-									>Settings → Privacy &amp; Security → Certificates → View Certificates → Your
-									Certificates → Import</strong
-								>. Safari: double-click the file to add it to Keychain.
-							</li>
-							<li>Enter the certificate password when asked.</li>
+							<li>{m.enroll_step_download_p12()}</li>
+							<li><Markup parts={m.enroll_desktop_step_install.parts()} /></li>
+							<li>{m.enroll_step_password()}</li>
 						</ol>
 					{/if}
 				</div>

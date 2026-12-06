@@ -3,6 +3,7 @@
 	import type { Device, Enrollment } from '#lib/api';
 	import { linkState } from '#lib/devices';
 	import { formatCountdown } from '#lib/format';
+	import { m } from '#paraglide/messages.js';
 	import Qr from './Qr.svelte';
 	import StatusBadge from './StatusBadge.svelte';
 
@@ -25,65 +26,64 @@
 <section class="panel" aria-labelledby="enroll-title">
 	<header class="head">
 		<div>
-			<Text variant="eyebrow" tone="muted">Enrollment link</Text>
+			<Text variant="eyebrow" tone="muted">{m.enrollment_eyebrow()}</Text>
 			<Heading level={2} size="lg" id="enroll-title">{device.name}</Heading>
 		</div>
 		<div class="head-side">
 			<StatusBadge status={device.status} />
-			<Button variant="ghost" size="sm" onclick={onclose}>Close</Button>
+			<Button variant="ghost" size="sm" onclick={onclose}>{m.enrollment_close()}</Button>
 		</div>
 	</header>
 
 	{#snippet password()}
 		<div class="item">
-			<Text variant="label" tone="muted">Password</Text>
+			<Text variant="label" tone="muted">{m.enrollment_password()}</Text>
 			<div class="value">
-				<output class="password" aria-label="Certificate password">{enrollment.password}</output>
-				<CopyButton text={enrollment.password} label="Copy password" box="sm" />
+				<output class="password" aria-label={m.enrollment_password_label()}
+					>{enrollment.password}</output
+				>
+				<CopyButton text={enrollment.password} label={m.enrollment_copy_password()} box="sm" />
 			</div>
 		</div>
 	{/snippet}
 
 	{#if link === 'installed'}
-		<Callout tone="ok" title="Downloaded">
-			The device has the file. Enter this password on it to finish installing, then close this
-			panel: the password is not shown again.
+		<Callout tone="ok" title={m.enrollment_installed_title()}>
+			{m.enrollment_installed_body()}
 		</Callout>
 		{@render password()}
 	{:else if link === 'expired'}
-		<Callout tone="warn" title="Link expired">
-			Nobody downloaded the certificate in time. Use "New link" on the device to issue another one.
+		<Callout tone="warn" title={m.enrollment_expired_title()}>
+			{m.enrollment_expired_body()}
 		</Callout>
 	{:else if link === 'revoked'}
-		<Callout tone="warn" title="Link revoked">
-			The certificate behind this link was revoked before anyone downloaded it.
+		<Callout tone="warn" title={m.enrollment_revoked_title()}>
+			{m.enrollment_revoked_body()}
 		</Callout>
 	{:else}
 		<div class="body">
 			<div class="qr-wrap">
-				<Qr value={enrollment.url} label="QR code for the enrollment link" />
+				<Qr value={enrollment.url} label={m.enrollment_qr_label()} />
 			</div>
 			<div class="details">
 				<div class="item">
-					<Text variant="label" tone="muted">Link</Text>
+					<Text variant="label" tone="muted">{m.enrollment_link()}</Text>
 					<div class="value">
 						<Text mono size="sm" wrap="anywhere" class="url">{enrollment.url}</Text>
-						<CopyButton text={enrollment.url} label="Copy link" box="sm" />
+						<CopyButton text={enrollment.url} label={m.enrollment_copy_link()} box="sm" />
 					</div>
 				</div>
 				{@render password()}
 				<div class="item">
-					<Text variant="label" tone="muted">Expires</Text>
+					<Text variant="label" tone="muted">{m.enrollment_expires()}</Text>
 					<Text numeric size="lg" weight="medium" aria-live="polite">
-						in {countdown}
+						{m.enrollment_expires_in({ countdown })}
 					</Text>
 				</div>
 			</div>
 		</div>
-		<Callout tone="info" title="How to install">
-			Scan the code on the device. iPhone or iPad: tap Install profile, then open Settings and
-			choose Profile Downloaded. Android or desktop: download the .p12 and import it, entering the
-			password shown here. The link works once and this password is not shown again.
+		<Callout tone="info" title={m.enrollment_howto_title()}>
+			{m.enrollment_howto_body()}
 		</Callout>
 	{/if}
 </section>

@@ -1,3 +1,5 @@
+import { m } from './paraglide/messages.js';
+
 export type Platform = 'apple' | 'android' | 'desktop';
 
 export function detectPlatform(ua: string): Platform {
@@ -12,8 +14,8 @@ export function detectPlatform(ua: string): Platform {
 	return 'desktop';
 }
 
-export const PLATFORM_LABEL: Record<Platform, string> = {
-	apple: 'iPhone, iPad or Mac',
-	android: 'Android',
-	desktop: 'Desktop'
+export const PLATFORM_LABEL: Record<Platform, () => string> = {
+	apple: m.platform_apple,
+	android: m.platform_android,
+	desktop: m.platform_desktop
 };

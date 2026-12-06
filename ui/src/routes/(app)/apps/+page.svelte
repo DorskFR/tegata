@@ -21,6 +21,7 @@
 	import GroupBadge from '#lib/components/GroupBadge.svelte';
 	import LockoutConfirm from '#lib/components/LockoutConfirm.svelte';
 	import { normalizeHost } from '#lib/hosts';
+	import { m } from '#paraglide/messages.js';
 
 	let apps = $state<App[] | null>(null);
 	let loadError = $state('');
@@ -51,7 +52,7 @@
 				await goto(resolve('/login'));
 				return;
 			}
-			loadError = e instanceof Error ? e.message : 'Could not load apps.';
+			loadError = e instanceof Error ? e.message : m.apps_load_failed();
 		}
 	}
 	$effect(() => {
@@ -75,10 +76,12 @@
 	}
 	async function submitAccess(access: AppAccess) {
 		const hosts = accessApps.map((a) => a.host);
-		const what = hosts.length === 1 ? hosts[0] : `${hosts.length} apps`;
+		const what = hosts.length === 1 ? (hosts[0] ?? '') : m.apps_count({ count: hosts.length });
 		const save = async (confirmed: boolean) => {
 			await api.apps.updateMany(hosts, access, confirmed);
-			toasts.ok(access.restricted ? `Restricted ${what}` : `Opened ${what}`);
+			toasts.ok(
+				access.restricted ? m.apps_restricted_toast({ what }) : m.apps_opened_toast({ what })
+			);
 			if (hosts.length > 1) selected = [];
 			await refresh();
 		};
@@ -102,7 +105,7 @@
 		e.preventDefault();
 		const host = normalizeHost(addHost);
 		if (!host) {
-			addError = 'Enter a hostname such as media.example.com.';
+			addError = m.apps_host_invalid();
 			return;
 		}
 		addBusy = true;
@@ -110,10 +113,10 @@
 		try {
 			await api.apps.create(host);
 			addOpen = false;
-			toasts.ok(`Added ${host}`);
+			toasts.ok(m.apps_added({ host }));
 			await refresh();
 		} catch (err) {
-			addError = err instanceof Error ? err.message : 'Could not add the app.';
+			addError = err instanceof Error ? err.message : m.apps_add_failed();
 		} finally {
 			addBusy = false;
 		}
@@ -124,11 +127,11 @@
 		removeBusy = true;
 		try {
 			await api.apps.remove(removing.host);
-			toasts.ok(`Removed ${removing.host}`);
+			toasts.ok(m.apps_removed({ host: removing.host }));
 			removing = null;
 			await refresh();
 		} catch (e) {
-			toasts.error(e instanceof Error ? e.message : 'Could not remove the app.');
+			toasts.error(e instanceof Error ? e.message : m.apps_remove_failed());
 		} finally {
 			removeBusy = false;
 		}
@@ -136,40 +139,36 @@
 </script>
 
 <svelte:head>
-	<title>Apps · tegata</title>
+	<title>{m.apps_page_title()}</title>
 </svelte:head>
 
 <div class="page">
 	<header class="head">
 		<div>
-			<Heading level={1} size="xl">Apps</Heading>
+			<Heading level={1} size="xl">{m.apps_title()}</Heading>
 			<Text as="p" tone="muted">
-				Hostnames behind the gateway. Every app is open to all devices until you restrict it.
+				{m.apps_intro()}
 			</Text>
 		</div>
-		<Button variant="primary" onclick={openAdd}>Add app</Button>
+		<Button variant="primary" onclick={openAdd}>{m.apps_add()}</Button>
 	</header>
 
-	<Callout tone="info" icon="lock" title="How restrictions work">
-		A device passes a restricted app when it shares at least one group with it. Certificates not
-		issued by tegata never pass restricted apps, unless a service identity explicitly lists the
-		host.
+	<Callout tone="info" icon="lock" title={m.apps_howto_title()}>
+		{m.apps_howto_body()}
 	</Callout>
 
 	{#if thisDevice && thisDevice.name === null}
-		<Callout tone="warn" icon="alert" title="This browser is not using a tegata certificate">
-			The certificate it presents was not issued by tegata, so restricted apps refuse it. Install
-			this device's own certificate and remove the old one before restricting {config?.own_host ??
-				'tegata'}.
+		<Callout tone="warn" icon="alert" title={m.apps_foreign_cert_title()}>
+			{m.apps_foreign_cert_body({ host: config?.own_host ?? 'tegata' })}
 		</Callout>
 	{:else if thisDevice}
 		<p class="this-device">
-			<Text size="sm" tone="muted">You are on</Text>
+			<Text size="sm" tone="muted">{m.apps_you_are_on()}</Text>
 			<Text size="sm" weight="medium">{thisDevice.name}</Text>
 			{#each thisDevice.groups as g (g)}
 				<GroupBadge group={g} size="xs" />
 			{:else}
-				<Text size="sm" tone="faint">(no groups)</Text>
+				<Text size="sm" tone="faint">{m.apps_no_groups()}</Text>
 			{/each}
 		</p>
 	{/if}
@@ -177,18 +176,18 @@
 	{#if loadError}
 		<EmptyState
 			tone="danger"
-			title="Could not load apps"
+			title={m.apps_load_failed_title()}
 			description={loadError}
-			actionLabel="Retry"
+			actionLabel={m.common_retry()}
 			onAction={refresh}
 		/>
 	{:else if apps === null}
-		<EmptyState loading title="Loading apps" />
+		<EmptyState loading title={m.apps_loading()} />
 	{:else if apps.length === 0}
 		<EmptyState
-			title="No apps yet"
-			description="Apps appear here automatically once the gateway sends traffic through tegata. Every app is open to all devices until you restrict it. You can also add one ahead of time."
-			actionLabel="Add app"
+			title={m.apps_empty_title()}
+			description={m.apps_empty_description()}
+			actionLabel={m.apps_add()}
 			onAction={openAdd}
 		/>
 	{:else}
@@ -196,7 +195,7 @@
 			<Checkbox
 				checked={allSelected}
 				indeterminate={selected.length > 0 && !allSelected}
-				label={selected.length ? `${selected.length} selected` : 'Select all'}
+				label={selected.length ? m.apps_selected({ count: selected.length }) : m.apps_select_all()}
 				onchange={(e) => toggleAll(e.currentTarget.checked)}
 			/>
 			{#if selected.length}
@@ -206,9 +205,10 @@
 						variant="primary"
 						onclick={() => openAccess(apps?.filter((a) => selected.includes(a.host)) ?? [])}
 					>
-						Edit access
+						{m.apps_edit_access()}
 					</Button>
-					<Button size="sm" variant="ghost" onclick={() => (selected = [])}>Clear</Button>
+					<Button size="sm" variant="ghost" onclick={() => (selected = [])}>{m.apps_clear()}</Button
+					>
 				</div>
 			{/if}
 		</div>
@@ -218,7 +218,7 @@
 					<div class="cell select">
 						<Checkbox
 							checked={selected.includes(app.host)}
-							label={`Select ${app.host}`}
+							label={m.apps_select_one({ host: app.host })}
 							labelHidden
 							onchange={(e) => toggle(app.host, e.currentTarget.checked)}
 						/>
@@ -227,35 +227,33 @@
 						<Text weight="medium" mono truncate>{app.host}</Text>
 						<Text size="sm" tone="muted">
 							{#if app.last_seen}
-								Last seen <Timestamp
-									value={app.last_seen}
-									mode="relative"
-									details={false}
-									tone="inherit"
-								/>
+								{m.apps_last_seen()}
+								<Timestamp value={app.last_seen} mode="relative" details={false} tone="inherit" />
 							{:else}
-								No traffic yet
+								{m.apps_no_traffic()}
 							{/if}
 						</Text>
 					</div>
 					<div class="cell access">
 						{#if app.restricted}
 							<span class="access-row">
-								<Badge tone="warn" size="sm" icon="lock">Restricted to</Badge>
-								<ul class="groups" aria-label="Allowed groups">
+								<Badge tone="warn" size="sm" icon="lock">{m.apps_restricted_to()}</Badge>
+								<ul class="groups" aria-label={m.apps_allowed_groups()}>
 									{#each app.groups as g (g)}
 										<li><GroupBadge group={g} /></li>
 									{/each}
 								</ul>
 							</span>
 						{:else}
-							<Badge tone="ok" size="sm" icon="unlock">Open to every device</Badge>
+							<Badge tone="ok" size="sm" icon="unlock">{m.apps_open()}</Badge>
 						{/if}
 					</div>
 					<div class="cell actions">
-						<Button size="sm" variant="ghost" onclick={() => openAccess([app])}>Edit access</Button>
+						<Button size="sm" variant="ghost" onclick={() => openAccess([app])}
+							>{m.apps_edit_access()}</Button
+						>
 						<Button size="sm" variant="ghost" hoverDanger onclick={() => (removing = app)}>
-							Remove
+							{m.common_remove()}
 						</Button>
 					</div>
 				</li>
@@ -273,13 +271,13 @@
 
 <LockoutConfirm bind:pending={lockout} />
 
-<Modal title="Add app" bind:open={addOpen} busy={addBusy} size="sm">
+<Modal title={m.apps_add()} bind:open={addOpen} busy={addBusy} size="sm">
 	{#snippet body()}
 		<form id="add-app-form" class="form" onsubmit={add}>
 			<Field
-				label="Hostname"
+				label={m.apps_host_label()}
 				for="app-host"
-				hint="As the gateway sends it, without scheme or path."
+				hint={m.apps_host_hint()}
 				error={addError || undefined}
 			>
 				<Input
@@ -297,17 +295,21 @@
 		</form>
 	{/snippet}
 	{#snippet footer()}
-		<Button variant="ghost" onclick={() => (addOpen = false)} disabled={addBusy}>Cancel</Button>
-		<Button variant="primary" type="submit" form="add-app-form" loading={addBusy}>Add</Button>
+		<Button variant="ghost" onclick={() => (addOpen = false)} disabled={addBusy}
+			>{m.common_cancel()}</Button
+		>
+		<Button variant="primary" type="submit" form="add-app-form" loading={addBusy}
+			>{m.apps_add_submit()}</Button
+		>
 	{/snippet}
 </Modal>
 
 <ConfirmModal
 	open={removing !== null}
-	title="Remove app?"
-	message={`"${removing?.host ?? ''}" and its access rule will be removed. It reappears, open to every device, as soon as traffic continues.`}
+	title={m.apps_remove_title()}
+	message={m.apps_remove_message({ host: removing?.host ?? '' })}
 	tone="danger"
-	confirmLabel="Remove"
+	confirmLabel={m.common_remove()}
 	busy={removeBusy}
 	onconfirm={remove}
 	oncancel={() => (removing = null)}

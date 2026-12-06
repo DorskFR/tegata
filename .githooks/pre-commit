@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+mapfile -t rs < <(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')
+if [ "${#rs[@]}" -gt 0 ]; then
+	rustfmt +nightly --edition 2024 --check "${rs[@]}"
+fi
+
+mapfile -t ui < <(git diff --cached --name-only --diff-filter=ACMR -- 'ui/' | sed 's#^ui/##')
+if [ "${#ui[@]}" -gt 0 ]; then
+	cd ui
+	npx prettier --check --ignore-unknown "${ui[@]}"
+	mapfile -t lintable < <(printf '%s\n' "${ui[@]}" | grep -E '\.(ts|js|svelte)$' || true)
+	if [ "${#lintable[@]}" -gt 0 ]; then
+		npx eslint "${lintable[@]}"
+	fi
+fi

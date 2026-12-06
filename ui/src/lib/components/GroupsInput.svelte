@@ -1,7 +1,8 @@
 <script lang="ts">
 	import GroupBadge from './GroupBadge.svelte';
 	import { Badge, Input, Text } from '@dorsk/tsumikit';
-	import { GROUP_HINT, addGroups } from '#lib/groups';
+	import { addGroups } from '#lib/groups';
+	import { m } from '#paraglide/messages.js';
 
 	let {
 		value = $bindable([]),
@@ -9,7 +10,7 @@
 		id,
 		invalid = false,
 		disabled = false,
-		placeholder = 'family, work…'
+		placeholder = m.groups_input_placeholder()
 	}: {
 		value?: string[];
 		suggestions?: string[];
@@ -57,10 +58,15 @@
 
 <div class="groups">
 	{#if value.length}
-		<ul class="chips" aria-label="Selected groups">
+		<ul class="chips" aria-label={m.groups_input_selected()}>
 			{#each value as g (g)}
 				<li>
-					<GroupBadge group={g} removable onremove={() => remove(g)} aria-label={`Remove ${g}`} />
+					<GroupBadge
+						group={g}
+						removable
+						onremove={() => remove(g)}
+						aria-label={m.groups_input_remove({ group: g })}
+					/>
 				</li>
 			{/each}
 		</ul>
@@ -79,11 +85,12 @@
 	/>
 	{#if rejected.length}
 		<Text size="xs" tone="danger" role="alert">
-			Not a valid group: {rejected.join(', ')}. {GROUP_HINT}
+			{m.groups_input_invalid({ groups: rejected.join(', ') })}
+			{m.groups_hint()}
 		</Text>
 	{/if}
 	{#if unused.length && !disabled}
-		<ul class="chips" aria-label="Suggested groups">
+		<ul class="chips" aria-label={m.groups_input_suggested()}>
 			{#each unused as g (g)}
 				<li>
 					<Badge as="button" tone="neutral" size="sm" icon="plus" onclick={() => add(g)}>

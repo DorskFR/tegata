@@ -4,8 +4,14 @@ import type {
 	RegistrationResponseJSON,
 	RequestOptionsJSON
 } from '@dorsk/kagi';
+import { m } from './paraglide/messages.js';
 
-export type Session = { authenticated: boolean; setup_required: boolean; rp_name: string };
+export type Session = {
+	authenticated: boolean;
+	setup_required: boolean;
+	rp_name: string;
+	feedback_url: string | null;
+};
 export type Passkey = { id: string; name: string; created_at: string; last_used_at: string | null };
 
 export type DeviceStatus = 'pending' | 'active' | 'expiring' | 'expired' | 'revoked';
@@ -72,7 +78,7 @@ export class ApiError extends Error {
 }
 
 export async function parseError(res: Response): Promise<ApiError> {
-	const fallback = res.statusText || `Request failed (${res.status})`;
+	const fallback = res.statusText || m.api_request_failed({ status: res.status });
 	const text = await res.text().catch(() => '');
 	if (!text) return new ApiError(res.status, fallback);
 	const body = tryJson(text);
@@ -107,6 +113,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
 
 export const api = {
 	session: () => request<Session>('GET', '/api/session'),
+	version: () => request<{ version: string }>('GET', '/version'),
 	auth: {
 		registerStart: (name: string, setup_token?: string) =>
 			request<CreationOptionsJSON>('POST', '/api/auth/register/start', {

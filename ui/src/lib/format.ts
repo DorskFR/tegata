@@ -1,17 +1,19 @@
 import type { DeviceStatus } from './api';
+import { m } from './paraglide/messages.js';
+import { getLocale } from './paraglide/runtime.js';
 
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'accent';
 
-export const STATUS: Record<DeviceStatus, { label: string; tone: Tone }> = {
-	pending: { label: 'Pending', tone: 'info' },
-	active: { label: 'Active', tone: 'ok' },
-	expiring: { label: 'Expiring', tone: 'warn' },
-	expired: { label: 'Expired', tone: 'neutral' },
-	revoked: { label: 'Revoked', tone: 'danger' }
+export const STATUS: Record<DeviceStatus, { label: () => string; tone: Tone }> = {
+	pending: { label: m.status_pending, tone: 'info' },
+	active: { label: m.status_active, tone: 'ok' },
+	expiring: { label: m.status_expiring, tone: 'warn' },
+	expired: { label: m.status_expired, tone: 'neutral' },
+	revoked: { label: m.status_revoked, tone: 'danger' }
 };
 
 export function statusLabel(status: DeviceStatus): string {
-	return STATUS[status]?.label ?? status;
+	return STATUS[status]?.label() ?? status;
 }
 
 export function statusTone(status: DeviceStatus): Tone {
@@ -31,8 +33,8 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
 	if (Number.isNaN(t)) return '—';
 	const diff = t - now;
 	const abs = Math.abs(diff);
-	if (abs < 45_000) return diff <= 0 ? 'just now' : 'in a moment';
-	const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
+	if (abs < 45_000) return diff <= 0 ? m.time_just_now() : m.time_in_a_moment();
+	const rtf = new Intl.RelativeTimeFormat(getLocale(), { numeric: 'always' });
 	for (const [unit, ms] of UNITS) {
 		if (abs >= ms || unit === 'minute') {
 			return rtf.format(Math.round(diff / ms), unit);
@@ -43,9 +45,9 @@ export function relativeTime(iso: string | null | undefined, now: number = Date.
 
 export function formatCountdown(expiresAt: string, now: number = Date.now()): string {
 	const left = Math.max(0, Math.floor((Date.parse(expiresAt) - now) / 1000));
-	const m = Math.floor(left / 60);
-	const s = left % 60;
-	return `${m}:${String(s).padStart(2, '0')}`;
+	const mins = Math.floor(left / 60);
+	const secs = left % 60;
+	return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 export function isPast(iso: string, now: number = Date.now()): boolean {
@@ -67,19 +69,21 @@ export function formatDate(iso: string | null | undefined): string {
 }
 
 export function pluralDays(n: number): string {
-	return n === 1 ? '1 day' : `${n} days`;
+	return n === 1 ? m.validity_one_day() : m.validity_days({ count: n });
 }
 
 export function validityLabel(days: number, max: number, caNotAfter: string | null): string {
 	if (days === max && caNotAfter) {
 		const d = new Date(caNotAfter);
 		if (!Number.isNaN(d.getTime())) {
-			return `Until the CA expires (${d.toLocaleDateString(undefined, { dateStyle: 'medium' })})`;
+			return m.validity_until_ca_expires({
+				date: d.toLocaleDateString(undefined, { dateStyle: 'medium' })
+			});
 		}
 	}
 	if (days % 365 === 0) {
 		const years = days / 365;
-		return years === 1 ? '1 year' : `${years} years`;
+		return years === 1 ? m.validity_one_year() : m.validity_years({ count: years });
 	}
 	return pluralDays(days);
 }

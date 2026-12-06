@@ -12,7 +12,8 @@ use time::{Duration, OffsetDateTime};
 use tokio::sync::Mutex;
 
 use super::{Ca, Issued, pem_not_after, subject_of};
-use crate::util::{format_serial, normalize_serial, now, write_atomic};
+use crate::clock::SharedClock;
+use crate::util::{format_serial, normalize_serial, write_atomic};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Revoked {
@@ -28,10 +29,15 @@ pub struct LocalCa {
     subject: String,
     not_after: OffsetDateTime,
     revoked: Mutex<Revoked>,
+    clock: SharedClock,
 }
 
 impl LocalCa {
-    pub async fn open(dir: impl AsRef<Path>, common_name: &str) -> anyhow::Result<Self> {
+    pub async fn open(
+        dir: impl AsRef<Path>,
+        common_name: &str,
+        clock: SharedClock,
+    ) -> anyhow::Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         tokio::fs::create_dir_all(&dir).await.context("creating CA dir")?;
         let (cert_path, key_path) = (dir.join("ca.crt"), dir.join("ca.key"));
@@ -46,8 +52,8 @@ impl LocalCa {
             params.distinguished_name = dn;
             params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
             params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-            params.not_before = now() - Duration::minutes(5);
-            params.not_after = now() + Duration::days(3650);
+            params.not_before = clock.now() - Duration::minutes(5);
+            params.not_after = clock.now() + Duration::days(3650);
             let cert = params.self_signed(&key)?;
             write_private(&key_path, key.serialize_pem().as_bytes()).await?;
             tokio::fs::write(&cert_path, cert.pem()).await?;
@@ -60,7 +66,7 @@ impl LocalCa {
         };
         let subject = subject_of(&cert_pem)?;
         let not_after = pem_not_after(&cert_pem)?;
-        Ok(Self { dir, cert_pem, key, subject, not_after, revoked: Mutex::new(revoked) })
+        Ok(Self { dir, cert_pem, key, subject, not_after, revoked: Mutex::new(revoked), clock })
     }
 
     fn issuer(&self) -> anyhow::Result<Issuer<'_, &KeyPair>> {
@@ -88,8 +94,8 @@ impl Ca for LocalCa {
         params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         params.use_authority_key_identifier_extension = true;
-        params.not_before = now() - Duration::minutes(5);
-        params.not_after = now() + validity;
+        params.not_before = self.clock.now() - Duration::minutes(5);
+        params.not_after = self.clock.now() + validity;
         let cert = params.signed_by(&key, &self.issuer()?)?;
         let ca_der = ::pem::parse(&self.cert_pem)?.into_contents();
         Ok(Issued {
@@ -106,7 +112,7 @@ impl Ca for LocalCa {
         let serial = normalize_serial(serial);
         let mut revoked = self.revoked.lock().await;
         if !revoked.serials.iter().any(|(s, _)| *s == serial) {
-            revoked.serials.push((serial, now().unix_timestamp()));
+            revoked.serials.push((serial, self.clock.now().unix_timestamp()));
             write_atomic(&self.dir.join("revoked.json"), &serde_json::to_vec(&*revoked)?, 0o644)
                 .await?;
         }
@@ -131,7 +137,7 @@ impl Ca for LocalCa {
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let this_update = now();
+        let this_update = self.clock.now();
         let crl_number = this_update.unix_timestamp().to_be_bytes();
         let params = CertificateRevocationListParams {
             this_update,
@@ -164,7 +170,7 @@ mod tests {
     #[tokio::test]
     async fn key_is_private_from_creation_and_revocations_survive_reopening() {
         let dir = std::env::temp_dir().join(format!("tegata-localca-{}", uuid::Uuid::new_v4()));
-        let ca = LocalCa::open(dir.clone(), "test CA").await.unwrap();
+        let ca = LocalCa::open(dir.clone(), "test CA", crate::clock::system()).await.unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -174,7 +180,7 @@ mod tests {
         ca.revoke("01:02").await.unwrap();
         ca.revoke("03:04").await.unwrap();
         assert!(!dir.join("revoked.tmp").exists());
-        let reopened = LocalCa::open(dir.clone(), "test CA").await.unwrap();
+        let reopened = LocalCa::open(dir.clone(), "test CA", crate::clock::system()).await.unwrap();
         assert_eq!(reopened.revoked.lock().await.serials.len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }

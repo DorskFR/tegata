@@ -96,9 +96,10 @@ mod tests {
     #[tokio::test]
     async fn a_crl_fetched_earlier_never_replaces_a_newer_one() {
         let dir = std::env::temp_dir().join(format!("tegata-crl-{}", uuid::Uuid::new_v4()));
-        let ca = LocalCa::open(dir.clone(), "test CA").await.unwrap();
+        let clock = crate::clock::FakeClock::starting_now();
+        let ca = LocalCa::open(dir.clone(), "test CA", clock.clone()).await.unwrap();
         let before = ca.crl_pem().await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        clock.advance(time::Duration::seconds(1));
         ca.revoke("01:02").await.unwrap();
         let after = ca.crl_pem().await.unwrap();
         assert!(older_crl(&before, &after));

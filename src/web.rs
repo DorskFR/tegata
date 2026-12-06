@@ -11,15 +11,17 @@ use sha2::{Digest, Sha256};
 #[allow_missing = true]
 struct Assets;
 
-/// CSP allowing exactly the inline scripts of the built index page.
-pub fn content_security_policy() -> String {
+/// CSP allowing exactly the inline scripts of the built index page, and calls to the
+/// feedback server when there is one.
+pub fn content_security_policy(feedback_origin: Option<&str>) -> String {
     let inline = Assets::get("index.html")
         .map(|f| inline_script_hashes(&String::from_utf8_lossy(&f.data)))
         .unwrap_or_default();
+    let feedback = feedback_origin.map(|o| format!(" {o}")).unwrap_or_default();
     format!(
         "default-src 'self'; script-src 'self'{inline}; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
-         form-action 'self'"
+         img-src 'self' data:; connect-src 'self'{feedback}; frame-ancestors 'none'; \
+         base-uri 'none'; form-action 'self'"
     )
 }
 
@@ -76,6 +78,13 @@ pub async fn serve(uri: Uri) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_feedback_origin_is_the_only_extra_connect_source() {
+        let csp = content_security_policy(Some("https://hmm.example"));
+        assert!(csp.contains("connect-src 'self' https://hmm.example;"), "{csp}");
+        assert!(content_security_policy(None).contains("connect-src 'self';"));
+    }
 
     #[test]
     fn hashes_only_inline_scripts() {

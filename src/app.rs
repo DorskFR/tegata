@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::auth::Auth;
 use crate::bundle;
 use crate::ca::Ca;
+use crate::clock::SharedClock;
 use crate::db::Db;
 use crate::enroll::{encode_p12, p12_bytes, token_hash};
 use crate::error::{ApiError, ApiResult};
@@ -19,7 +20,7 @@ use crate::model::{
     AppRule, CertRecord, CertState, Device, DeviceView, EnrollmentRecord, RetiredCert, Seen, State,
 };
 use crate::rules::{clean_groups, normalize_host};
-use crate::util::{now, password, random_token};
+use crate::util::{password, random_token};
 
 pub struct Settings {
     pub public_url: Url,
@@ -39,11 +40,16 @@ pub struct Settings {
     pub max_state_age: std::time::Duration,
     /// Proxies in front of Envoy that append to `X-Forwarded-For`.
     pub trusted_hops: usize,
+    pub feedback_url: Option<Url>,
 }
 
 impl Settings {
     pub fn origin(&self) -> String {
         self.public_url.origin().ascii_serialization()
+    }
+
+    pub fn feedback_origin(&self) -> Option<String> {
+        self.feedback_url.as_ref().map(|u| u.origin().ascii_serialization())
     }
 
     pub fn secure_cookies(&self) -> bool {
@@ -58,6 +64,7 @@ pub struct App {
     pub auth: Auth,
     pub trust: Option<ConfigMapWriter>,
     pub identities: Identities,
+    pub clock: SharedClock,
     seen: Mutex<HashMap<String, Seen>>,
     hosts_seen: Mutex<HashMap<String, OffsetDateTime>>,
     publish_lock: Mutex<()>,
@@ -125,6 +132,7 @@ impl App {
         auth: Auth,
         trust: Option<ConfigMapWriter>,
         identities: Identities,
+        clock: SharedClock,
     ) -> Self {
         Self {
             settings,
@@ -133,6 +141,7 @@ impl App {
             auth,
             trust,
             identities,
+            clock,
             seen: Mutex::new(HashMap::new()),
             hosts_seen: Mutex::new(HashMap::new()),
             publish_lock: Mutex::new(()),
@@ -144,7 +153,7 @@ impl App {
     }
 
     pub fn view(&self, device: &Device) -> DeviceView {
-        let t = now();
+        let t = self.clock.now();
         let view = DeviceView::new(device, t, self.expiring());
         match self.settings.stale_days {
             0 => view,
@@ -175,12 +184,13 @@ impl App {
         name: &str,
         validity: Duration,
     ) -> ApiResult<(CertRecord, EnrollmentRecord, Enrollment)> {
-        let latest = self.ca.not_after() - Duration::minutes(5) - now();
+        let latest = self.ca.not_after() - Duration::minutes(5) - self.clock.now();
         let issued = self.ca.issue(name, validity.min(latest)).await?;
         let password = password();
         let p12 = bundle::pkcs12(&issued, name, &password)?;
         let mobileconfig = bundle::mobileconfig(device_id, name, &p12);
-        let expires_at = now() + Duration::minutes(i64::from(self.settings.enrollment_minutes));
+        let expires_at =
+            self.clock.now() + Duration::minutes(i64::from(self.settings.enrollment_minutes));
         let token = random_token();
         let record = CertRecord {
             serial: issued.serial.clone(),
@@ -232,7 +242,7 @@ impl App {
         let result = self
             .db
             .update(|s| {
-                s.prune(now());
+                s.prune(self.clock.now());
                 if taken(s) {
                     return Err(ApiError::Conflict(format!(
                         "a device named {name} already exists"
@@ -243,7 +253,7 @@ impl App {
                     name: name.clone(),
                     owner: owner.clone(),
                     groups: groups.clone(),
-                    created_at: now(),
+                    created_at: self.clock.now(),
                     certs: vec![record.clone()],
                     last_seen: None,
                 };
@@ -280,7 +290,7 @@ impl App {
     pub async fn new_enrollment(&self, id: Uuid) -> ApiResult<Created> {
         let device = self.find(id)?;
         let pending = device
-            .pending_cert(now())
+            .pending_cert(self.clock.now())
             .ok_or_else(|| ApiError::Conflict("nothing is waiting to be installed".into()))?;
         let validity = pending.not_after - pending.not_before;
         self.replace_pending(&device, validity).await
@@ -294,12 +304,12 @@ impl App {
             .db
             .update(|s| {
                 stale.clear();
-                s.prune(now());
+                s.prune(self.clock.now());
                 s.enrollments.retain(|e| e.device_id != device.id);
                 s.enrollments.push(link.clone());
                 let d =
                     s.devices.iter_mut().find(|d| d.id == device.id).ok_or(ApiError::NotFound)?;
-                let t = now();
+                let t = self.clock.now();
                 for cert in d.certs.iter_mut().filter(|c| c.state(t) == CertState::Pending) {
                     cert.revoked_at = Some(t);
                     stale.push(cert.serial.clone());
@@ -320,7 +330,7 @@ impl App {
                 serials.clear();
                 s.enrollments.retain(|e| e.device_id != id);
                 let d = s.devices.iter_mut().find(|d| d.id == id).ok_or(ApiError::NotFound)?;
-                let t = now();
+                let t = self.clock.now();
                 for cert in d.certs.iter_mut().filter(|c| c.is_live(t)) {
                     cert.revoked_at = Some(t);
                     serials.push(cert.serial.clone());
@@ -337,7 +347,7 @@ impl App {
         self.db
             .update(|s| {
                 let d = s.devices.iter().find(|d| d.id == id).ok_or(ApiError::NotFound)?;
-                let t = now();
+                let t = self.clock.now();
                 if d.has_live_cert(t) {
                     return Err(ApiError::Conflict("revoke the device before deleting it".into()));
                 }
@@ -381,7 +391,7 @@ impl App {
         if confirmed.is_empty() {
             return;
         }
-        let t = now();
+        let t = self.clock.now();
         let recorded = self
             .db
             .update(|s| {
@@ -408,7 +418,7 @@ impl App {
         let mut superseded = Vec::new();
         let mut take = |s: &mut State| {
             superseded.clear();
-            let t = now();
+            let t = self.clock.now();
             s.prune(t);
             let at = s
                 .enrollments
@@ -453,7 +463,7 @@ impl App {
     /// Revokes certs whose install link expired or was lost in a restart, and retries
     /// revocations the CA has not confirmed.
     pub async fn sweep(&self) -> anyhow::Result<()> {
-        let t = now();
+        let t = self.clock.now();
         let mut orphans = Vec::new();
         let mut unconfirmed = Vec::new();
         self.db
@@ -534,7 +544,7 @@ impl App {
         let Some(fingerprint) = fingerprint.map(str::to_ascii_lowercase) else {
             return AuthzDecision::Deny(DenyReason::NoCertificate);
         };
-        let t = now();
+        let t = self.clock.now();
         let host = host.and_then(normalize_host);
         if let Some(host) = &host {
             let mut hosts = self.hosts_seen.lock().await;

@@ -10,12 +10,13 @@ use url::Url;
 use crate::app::{App, Settings};
 use crate::auth::Auth;
 use crate::ca::{Ca, LocalCa, OpenBaoCa};
+use crate::clock::{self, SharedClock};
 use crate::db::Db;
 use crate::identities::Identities;
 use crate::kube::ConfigMapWriter;
 use crate::openbao::{self, OpenBao};
 use crate::store::{FileStore, MemoryStore, OpenBaoStore, Store};
-use crate::util::{now, random_token, write_atomic};
+use crate::util::{random_token, write_atomic};
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Backend {
@@ -114,6 +115,9 @@ pub struct Cli {
     /// the entry this many places from the end.
     #[arg(long, env = "TEGATA_TRUSTED_HOPS", default_value_t = 0)]
     pub trusted_hops: usize,
+    /// hmm server that receives UI feedback reports. Unset or empty hides the feedback panel.
+    #[arg(long, env = "TEGATA_FEEDBACK_URL", default_value = "")]
+    pub feedback_url: String,
 }
 
 /// Whether `addr` is http:// to anything but a loopback host.
@@ -179,19 +183,31 @@ impl Cli {
     }
 
     pub async fn build(self) -> anyhow::Result<App> {
-        self.build_with_store(None).await
+        self.build_with(None, clock::system()).await
+    }
+
+    pub async fn build_with_store(self, shared: Option<Arc<dyn Store>>) -> anyhow::Result<App> {
+        self.build_with(shared, clock::system()).await
     }
 
     /// `shared` replaces the backend's own state store; replicas in tests share one.
-    pub async fn build_with_store(self, shared: Option<Arc<dyn Store>>) -> anyhow::Result<App> {
+    pub async fn build_with(
+        self,
+        shared: Option<Arc<dyn Store>>,
+        clock: SharedClock,
+    ) -> anyhow::Result<App> {
         let (store, ca): (Arc<dyn Store>, Arc<dyn Ca>) = match self.backend {
             Backend::Local => (
                 Arc::new(FileStore::new(self.data_dir.join("state.json"))),
-                Arc::new(LocalCa::open(self.data_dir.join("ca"), &self.ca_name).await?),
+                Arc::new(
+                    LocalCa::open(self.data_dir.join("ca"), &self.ca_name, clock.clone()).await?,
+                ),
             ),
             Backend::Memory => (
                 Arc::new(MemoryStore::default()),
-                Arc::new(LocalCa::open(self.data_dir.join("ca"), &self.ca_name).await?),
+                Arc::new(
+                    LocalCa::open(self.data_dir.join("ca"), &self.ca_name, clock.clone()).await?,
+                ),
             ),
             Backend::Openbao => {
                 let bao = self.openbao()?;
@@ -236,7 +252,7 @@ impl Cli {
             other => other.map(str::to_owned),
         };
         let setup_token = configured_token.clone().unwrap_or_else(random_token);
-        let ca_days = u32::try_from((ca.not_after() - now()).whole_days()).unwrap_or(0);
+        let ca_days = u32::try_from((ca.not_after() - clock.now()).whole_days()).unwrap_or(0);
         if ca_days == 0 {
             bail!("the CA expires within a day; renew it before issuing certificates");
         }
@@ -265,14 +281,18 @@ impl Cli {
             setup_token,
             max_state_age: std::time::Duration::from_secs(self.max_state_age_seconds.max(1)),
             trusted_hops: self.trusted_hops,
+            feedback_url: match self.feedback_url.trim() {
+                "" => None,
+                raw => Some(Url::parse(raw).context("TEGATA_FEEDBACK_URL")?),
+            },
         };
         let identities = Identities::open(self.service_identities.clone())?;
         let db = Arc::new(Db::open(store).await?);
-        let auth = Auth::new(&settings.public_url, &settings.rp_name, db.clone())?;
+        let auth = Auth::new(&settings.public_url, &settings.rp_name, db.clone(), clock.clone())?;
         if db.read().passkeys.is_empty() && configured_token.is_none() {
             self.hand_out_setup_token(&settings.setup_token).await;
         }
-        Ok(App::new(settings, db, ca, auth, trust, identities))
+        Ok(App::new(settings, db, ca, auth, trust, identities, clock))
     }
 }
 

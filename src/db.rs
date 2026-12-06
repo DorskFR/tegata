@@ -76,7 +76,7 @@ impl Db {
     pub async fn refresh_on_miss(&self) -> anyhow::Result<()> {
         let asked = Instant::now();
         let mut loaded_at = self.loaded_at.lock().await;
-        if *loaded_at >= asked {
+        if *loaded_at > asked {
             return Ok(());
         }
         tokio::time::sleep_until(*loaded_at + MISS_RELOAD_INTERVAL).await;
@@ -160,14 +160,14 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn misses_share_rate_limited_loads_that_still_see_new_writes() {
         let store = Arc::new(CountingStore::default());
         let db = Arc::new(Db::open(store.clone()).await.unwrap());
         let mut state = State::default();
         state.sessions.push(crate::model::SessionRecord {
             token_hash: "x".into(),
-            expires_at: crate::util::now(),
+            expires_at: time::OffsetDateTime::now_utc(),
             passkey_id: None,
             authenticated_at: None,
         });
@@ -227,13 +227,13 @@ mod tests {
     fn session(hash: &str) -> crate::model::SessionRecord {
         crate::model::SessionRecord {
             token_hash: hash.into(),
-            expires_at: crate::util::now() + time::Duration::hours(1),
+            expires_at: time::OffsetDateTime::now_utc() + time::Duration::hours(1),
             passkey_id: None,
             authenticated_at: None,
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn reads_do_not_wait_for_a_slow_save() {
         let store = Arc::new(SlowStore::default());
         let db = Arc::new(Db::open(store.clone()).await.unwrap());
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(db.read().sessions.len(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_refresh_never_rolls_back_a_write_that_finished_during_its_load() {
         let store = Arc::new(SlowStore::default());
         store.save_gate.add_permits(100);
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(hashes, ["logged-in", "later"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn update_persists_and_retries_on_conflict() {
         let store = Arc::new(MemoryStore::default());
         let db = Db::open(store.clone()).await.unwrap();

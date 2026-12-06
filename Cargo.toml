@@ -1,9 +1,9 @@
 [package]
 name = "tegata"
-version = "0.11.2"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.94"
-license = "WTFPL"
+license = "MIT"
 description = "Web UI that mints, installs, rotates and revokes mTLS client certificates for devices."
 readme = "README.md"
 
@@ -47,7 +47,7 @@ time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 x509-parser = "0.18"
@@ -55,6 +55,7 @@ x509-parser = "0.18"
 [dev-dependencies]
 p256 = { version = "=0.14.0", features = ["ecdsa"] }
 serde_cbor_2 = "=0.13.0"
+tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 

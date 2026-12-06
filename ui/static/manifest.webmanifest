@@ -1,0 +1,13 @@
+{
+	"name": "tegata",
+	"short_name": "tegata",
+	"description": "Web UI that mints, installs, rotates and revokes mTLS client certificates for devices.",
+	"start_url": "/",
+	"display": "standalone",
+	"background_color": "#2b2117",
+	"theme_color": "#2b2117",
+	"icons": [
+		{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+		{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+	]
+}

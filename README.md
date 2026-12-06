@@ -4,7 +4,9 @@
 
 Web UI that mints, installs, rotates and revokes mTLS client certificates for devices.
 
+[![release](https://img.shields.io/github/v/release/DorskFR/tegata)](https://github.com/DorskFR/tegata/releases)
 [![CI](https://github.com/DorskFR/tegata/actions/workflows/ci.yml/badge.svg)](https://github.com/DorskFR/tegata/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/DorskFR/tegata)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/devices-dark.png">
@@ -57,7 +59,7 @@ Open http://localhost:8080, paste the setup token, register the admin passkey.
 # compose.yaml
 services:
   tegata:
-    image: ghcr.io/dorskfr/tegata:0.6.0
+    image: ghcr.io/dorskfr/tegata:0.12.0
     ports: ["8080:8080"]
     volumes: ["./data:/data"]
     environment:
@@ -116,4 +118,4 @@ make ui/dev        # in a second shell: Vite on :5173, proxying the API to :8080
 
 ## License
 
-[WTFPL](LICENSE)
+[MIT](LICENSE)

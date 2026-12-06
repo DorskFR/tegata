@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 
 use crate::app::App;
 use crate::model::EnrollmentRecord;
-use crate::util::{now, sha256_hex};
+use crate::util::sha256_hex;
 
 pub fn token_hash(token: &str) -> String {
     sha256_hex(token.as_bytes())
@@ -24,7 +24,7 @@ impl App {
     pub async fn enrollment_info(&self, token: &str) -> Option<(String, OffsetDateTime)> {
         let hash = token_hash(token);
         let find = |state: &crate::model::State| {
-            let t = now();
+            let t = self.clock.now();
             state
                 .enrollments
                 .iter()

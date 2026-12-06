@@ -2,7 +2,7 @@
 	import { Button, Field, Input, Modal, Select, type SelectOption } from '@dorsk/tsumikit';
 	import { api, type Config, type Device } from '#lib/api';
 	import { validityLabel } from '#lib/format';
-	import { GROUP_HINT } from '#lib/groups';
+	import { m } from '#paraglide/messages.js';
 	import GroupsInput from './GroupsInput.svelte';
 
 	type Values = { name: string; owner: string; groups: string[]; validity_days: number };
@@ -30,7 +30,11 @@
 	let error = $state('');
 
 	const rotating = $derived(device !== null);
-	const title = $derived(rotating ? `Rotate ${device?.name ?? 'device'}` : 'New device');
+	const title = $derived(
+		rotating
+			? m.device_dialog_rotate_title({ name: device?.name ?? m.common_device_fallback() })
+			: m.device_dialog_new_title()
+	);
 	const presets = $derived.by(() => {
 		if (!config) return [] as number[];
 		const list = [...config.validity_days.presets];
@@ -64,15 +68,15 @@
 		e.preventDefault();
 		const days = Number(validity);
 		if (!rotating && !name.trim()) {
-			error = 'Give the device a name.';
+			error = m.device_dialog_name_required();
 			return;
 		}
 		if (!rotating && !owner.trim()) {
-			error = 'Who owns this device?';
+			error = m.device_dialog_owner_required();
 			return;
 		}
 		if (!Number.isFinite(days) || days < 1) {
-			error = 'Pick how long the certificate stays valid.';
+			error = m.device_dialog_validity_required();
 			return;
 		}
 		if (!rotating && groupsInput && !groupsInput.flush()) return;
@@ -81,7 +85,7 @@
 			await onsubmit({ name: name.trim(), owner: owner.trim(), groups, validity_days: days });
 			open = false;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Something went wrong.';
+			error = err instanceof Error ? err.message : m.common_something_went_wrong();
 		}
 	}
 </script>
@@ -90,22 +94,26 @@
 	{#snippet body()}
 		<form id="device-form" class="form" onsubmit={submit}>
 			{#if !rotating}
-				<Field label="Device name" for="device-name" hint="How it appears in the list.">
+				<Field
+					label={m.device_dialog_name_label()}
+					for="device-name"
+					hint={m.device_dialog_name_hint()}
+				>
 					<Input
 						id="device-name"
 						bind:value={name}
-						placeholder="Phone, laptop, tablet…"
+						placeholder={m.device_dialog_name_placeholder()}
 						autocomplete="off"
 						required
 					/>
 				</Field>
-				<Field label="Owner" for="device-owner">
+				<Field label={m.device_dialog_owner_label()} for="device-owner">
 					<Input id="device-owner" bind:value={owner} autocomplete="off" required />
 				</Field>
 				<Field
-					label="Groups"
+					label={m.device_dialog_groups_label()}
 					for="device-groups"
-					hint={`Optional. Restricted apps let the device in when it shares one of their groups. ${GROUP_HINT}`}
+					hint={`${m.device_dialog_groups_hint()} ${m.groups_hint()}`}
 				>
 					<GroupsInput
 						bind:this={groupsInput}
@@ -116,11 +124,9 @@
 				</Field>
 			{/if}
 			<Field
-				label="Valid for"
+				label={m.device_dialog_validity_label()}
 				for="device-validity"
-				hint={rotating
-					? 'A new certificate is issued; the old one is revoked once the new one is installed.'
-					: undefined}
+				hint={rotating ? m.device_dialog_rotate_hint() : undefined}
 			>
 				<Select id="device-validity" bind:value={validity} {options} />
 			</Field>
@@ -130,9 +136,11 @@
 		</form>
 	{/snippet}
 	{#snippet footer()}
-		<Button variant="ghost" onclick={() => (open = false)} disabled={busy}>Cancel</Button>
+		<Button variant="ghost" onclick={() => (open = false)} disabled={busy}
+			>{m.common_cancel()}</Button
+		>
 		<Button variant="primary" type="submit" form="device-form" loading={busy}>
-			{rotating ? 'Rotate' : 'Create'}
+			{rotating ? m.device_dialog_rotate() : m.device_dialog_create()}
 		</Button>
 	{/snippet}
 </Modal>

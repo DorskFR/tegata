@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Button, Field, Modal, Switch, Text } from '@dorsk/tsumikit';
 	import { api, type App, type AppAccess } from '#lib/api';
-	import { GROUP_HINT } from '#lib/groups';
+	import { m } from '#paraglide/messages.js';
 	import GroupsInput from './GroupsInput.svelte';
 
 	let {
@@ -17,7 +17,9 @@
 	} = $props();
 
 	const title = $derived(
-		apps.length === 1 ? `Access to ${apps[0]?.host}` : `Access to ${apps.length} apps`
+		apps.length === 1
+			? m.app_access_title_one({ host: apps[0]?.host ?? '' })
+			: m.app_access_title_many({ count: apps.length })
 	);
 
 	function sharedAccess(list: App[]): AppAccess {
@@ -53,7 +55,7 @@
 		e.preventDefault();
 		if (restricted && input && !input.flush()) return;
 		if (restricted && groups.length === 0) {
-			error = 'Pick at least one group, or leave the app open.';
+			error = m.app_access_groups_required();
 			return;
 		}
 		error = '';
@@ -61,7 +63,7 @@
 			await onsubmit({ restricted, groups: restricted ? groups : [] });
 			open = false;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Something went wrong.';
+			error = err instanceof Error ? err.message : m.common_something_went_wrong();
 		}
 	}
 </script>
@@ -71,22 +73,24 @@
 		<form id="app-access-form" class="form" onsubmit={submit}>
 			{#if apps.length > 1}
 				<Text size="sm" tone="muted">
-					Replaces the access of {apps.map((a) => a.host).join(', ')}.
+					{m.app_access_replaces({ hosts: apps.map((a) => a.host).join(', ') })}
 				</Text>
 			{/if}
 			<div class="toggle">
-				<Switch id="app-restricted" bind:checked={restricted} label="Restrict to groups" />
+				<Switch
+					id="app-restricted"
+					bind:checked={restricted}
+					label={m.app_access_restrict_label()}
+				/>
 				<div class="toggle-text">
-					<label for="app-restricted">Restrict to groups</label>
+					<label for="app-restricted">{m.app_access_restrict_label()}</label>
 					<Text size="sm" tone="muted">
-						{restricted
-							? 'Only devices in one of the groups below pass.'
-							: 'Every device with a valid certificate passes.'}
+						{restricted ? m.app_access_restricted_help() : m.app_access_open_help()}
 					</Text>
 				</div>
 			</div>
 			{#if restricted}
-				<Field label="Allowed groups" for="app-groups" hint={GROUP_HINT}>
+				<Field label={m.app_access_groups_label()} for="app-groups" hint={m.groups_hint()}>
 					<GroupsInput
 						bind:this={input}
 						id="app-groups"
@@ -102,8 +106,12 @@
 		</form>
 	{/snippet}
 	{#snippet footer()}
-		<Button variant="ghost" onclick={() => (open = false)} disabled={busy}>Cancel</Button>
-		<Button variant="primary" type="submit" form="app-access-form" loading={busy}>Save</Button>
+		<Button variant="ghost" onclick={() => (open = false)} disabled={busy}
+			>{m.common_cancel()}</Button
+		>
+		<Button variant="primary" type="submit" form="app-access-form" loading={busy}
+			>{m.common_save()}</Button
+		>
 	{/snippet}
 </Modal>
 

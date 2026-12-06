@@ -23,6 +23,10 @@ impl Drop for Harness {
 }
 
 async fn harness() -> Harness {
+    harness_on(tegata::clock::system()).await
+}
+
+async fn harness_on(clock: tegata::clock::SharedClock) -> Harness {
     let dir = std::env::temp_dir().join(format!("tegata-flow-{}", uuid::Uuid::new_v4()));
     let cli = <Cli as clap::Parser>::parse_from([
         "tegata",
@@ -35,7 +39,7 @@ async fn harness() -> Harness {
         "--setup-token",
         "setup",
     ]);
-    let app: Arc<App> = Arc::new(cli.build().await.unwrap());
+    let app: Arc<App> = Arc::new(cli.build_with(None, clock).await.unwrap());
     let session = app.open_session(1).await.unwrap();
     Harness { app, dir, cookie: format!("tegata_session={session}") }
 }
@@ -168,7 +172,7 @@ fn crl_serials(pem: &str) -> Vec<String> {
     crl.iter_revoked_certificates().map(|r| tegata::util::format_serial(r.raw_serial())).collect()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn guards() {
     let h = harness().await;
     let (status, _, _) = h.call("GET", "/api/devices", None, false).await;
@@ -216,7 +220,7 @@ async fn guards() {
     assert_eq!(options["publicKey"]["rp"]["id"], "tegata.test");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 #[allow(clippy::too_many_lines)]
 async fn device_lifecycle() {
     let h = harness().await;
@@ -340,7 +344,7 @@ async fn device_lifecycle() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn sweeper_revokes_lost_enrollments() {
     let h = harness().await;
     let (_, created) = h.json("POST", "/api/devices", Some(json!({"name": "laptop"}))).await;
@@ -359,7 +363,7 @@ async fn sweeper_revokes_lost_enrollments() {
     assert!(crl_serials(&h.app.ca.crl_pem().await.unwrap()).contains(&serial));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn validity_reaches_the_ca_lifetime() {
     let h = harness().await;
     let (status, config) = h.json("GET", "/api/config", None).await;
@@ -409,7 +413,7 @@ async fn installed(h: &Harness, name: &str, groups: &[&str]) -> String {
     created["device"]["cert"]["fingerprint_sha256"].as_str().unwrap().to_owned()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn app_rules() {
     let h = harness().await;
     let admin = installed(&h, "laptop", &["Admin", "family"]).await;
@@ -484,7 +488,7 @@ async fn app_rules() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn admins_cannot_lock_themselves_out() {
     let h = harness().await;
     let laptop = installed(&h, "laptop", &["admin"]).await;
@@ -563,7 +567,7 @@ async fn admins_cannot_lock_themselves_out() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn unknown_certificates_only_reach_open_apps() {
     let dir = std::env::temp_dir().join(format!("tegata-unknown-{}", uuid::Uuid::new_v4()));
     let cli = <Cli as clap::Parser>::parse_from([
@@ -592,7 +596,7 @@ async fn unknown_certificates_only_reach_open_apps() {
     assert_eq!(h.authz_host("open.example.com", "00aa").await, StatusCode::OK);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn replicas_share_sessions_links_and_rules() {
     let dir = std::env::temp_dir().join(format!("tegata-replicas-{}", uuid::Uuid::new_v4()));
     let store: Arc<dyn tegata::store::Store> = Arc::new(tegata::store::MemoryStore::default());
@@ -671,7 +675,7 @@ async fn replicas_share_sessions_links_and_rules() {
     assert_eq!(status, StatusCode::OK, "{start}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn service_identities_are_known_without_allow_unknown() {
     let dir = std::env::temp_dir().join(format!("tegata-identities-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -761,7 +765,7 @@ impl tegata::store::Store for CountingStore {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn unknown_enrollment_links_do_not_reload_the_store_per_request() {
     let dir = std::env::temp_dir().join(format!("tegata-misses-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(CountingStore::default());
@@ -846,7 +850,7 @@ impl tegata::ca::Ca for FlakyCa {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn failed_ca_revocations_keep_the_bundle_and_are_retried() {
     let dir = std::env::temp_dir().join(format!("tegata-flaky-{}", uuid::Uuid::new_v4()));
     let cli = <Cli as clap::Parser>::parse_from([
@@ -910,22 +914,22 @@ fn passkey(name: &str) -> tegata::model::PasskeyRecord {
     tegata::model::PasskeyRecord {
         id: uuid::Uuid::new_v4(),
         name: name.into(),
-        created_at: tegata::util::now(),
+        created_at: time::OffsetDateTime::now_utc(),
         last_used_at: None,
         added_by: None,
         passkey: serde_json::from_str(include_str!("fixtures/passkey.json")).unwrap(),
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn deleting_a_passkey_ends_the_sessions_it_opened() {
     let h = harness().await;
     let (lost, kept) = (passkey("lost"), passkey("kept"));
     let session = |token: &str, by: &tegata::model::PasskeyRecord| tegata::model::SessionRecord {
         token_hash: tegata::util::sha256_hex(token.as_bytes()),
-        expires_at: tegata::util::now() + time::Duration::hours(1),
+        expires_at: h.app.clock.now() + time::Duration::hours(1),
         passkey_id: Some(by.id),
-        authenticated_at: Some(tegata::util::now()),
+        authenticated_at: Some(h.app.clock.now()),
     };
     let records = [session("thief", &lost), session("owner", &kept)];
     h.app
@@ -999,7 +1003,7 @@ async fn with_passkey(h: &Harness, key: &tegata::model::PasskeyRecord) {
         .unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stored_passkeys_keep_signing_in_through_kagi() {
     let h = harness().await;
     let key = passkey("key");
@@ -1017,7 +1021,7 @@ async fn stored_passkeys_keep_signing_in_through_kagi() {
     assert_eq!(options["publicKey"]["userVerification"], "required");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_sign_in_flood_from_one_address_never_locks_out_another() {
     let h = harness().await;
     with_passkey(&h, &passkey("key")).await;
@@ -1034,7 +1038,7 @@ async fn a_sign_in_flood_from_one_address_never_locks_out_another() {
     assert_eq!(status, StatusCode::OK, "another address still signs in");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn rejected_sign_ins_throttle_only_their_address() {
     let h = harness().await;
     with_passkey(&h, &passkey("key")).await;
@@ -1073,7 +1077,7 @@ async fn rejected_sign_ins_throttle_only_their_address() {
     assert_eq!(status, StatusCode::OK, "the admin's address is not throttled");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn wrong_setup_tokens_throttle_their_address() {
     let h = harness().await;
     let guess = json!({"name": "k", "setup_token": "guess"});
@@ -1093,7 +1097,7 @@ async fn wrong_setup_tokens_throttle_their_address() {
     assert_eq!(status, StatusCode::OK);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_registration_finishes_only_in_the_session_that_started_it() {
     let h = harness().await;
     with_passkey(&h, &passkey("key")).await;
@@ -1118,7 +1122,7 @@ async fn a_registration_finishes_only_in_the_session_that_started_it() {
     assert_eq!(h.app.db.read().passkeys.len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_registration_finishes_only_while_the_sign_in_is_recent() {
     let h = harness().await;
     with_passkey(&h, &passkey("key")).await;
@@ -1136,7 +1140,7 @@ async fn a_registration_finishes_only_while_the_sign_in_is_recent() {
         .db
         .update(|s| {
             for session in &mut s.sessions {
-                session.authenticated_at = Some(tegata::util::now() - time::Duration::minutes(6));
+                session.authenticated_at = Some(h.app.clock.now() - time::Duration::minutes(6));
             }
             Ok::<_, anyhow::Error>(())
         })
@@ -1150,15 +1154,15 @@ async fn a_registration_finishes_only_while_the_sign_in_is_recent() {
     assert!(body["error"].as_str().unwrap().contains("sign in again"), "{body}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn removing_a_passkey_needs_a_recent_sign_in() {
     let h = harness().await;
     let (kept, target) = (passkey("kept"), passkey("target"));
     let stale = tegata::model::SessionRecord {
         token_hash: tegata::util::sha256_hex(b"stale"),
-        expires_at: tegata::util::now() + time::Duration::hours(1),
+        expires_at: h.app.clock.now() + time::Duration::hours(1),
         passkey_id: Some(kept.id),
-        authenticated_at: Some(tegata::util::now() - time::Duration::minutes(10)),
+        authenticated_at: Some(h.app.clock.now() - time::Duration::minutes(10)),
     };
     h.app
         .db
@@ -1192,7 +1196,7 @@ fn temp_dir(label: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("tegata-{label}-{}", uuid::Uuid::new_v4()))
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn the_setup_token_cannot_be_empty_and_is_never_logged() {
     for empty in ["", "  "] {
         let dir = temp_dir("empty-token");
@@ -1220,15 +1224,15 @@ async fn the_setup_token_cannot_be_empty_and_is_never_logged() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn adding_a_passkey_needs_a_recent_sign_in() {
     let h = harness().await;
     let key = passkey("key");
     let stale = tegata::model::SessionRecord {
         token_hash: tegata::util::sha256_hex(b"stale"),
-        expires_at: tegata::util::now() + time::Duration::hours(1),
+        expires_at: h.app.clock.now() + time::Duration::hours(1),
         passkey_id: Some(key.id),
-        authenticated_at: Some(tegata::util::now() - time::Duration::minutes(10)),
+        authenticated_at: Some(h.app.clock.now() - time::Duration::minutes(10)),
     };
     h.app
         .db
@@ -1252,7 +1256,7 @@ async fn adding_a_passkey_needs_a_recent_sign_in() {
     assert_eq!(status, StatusCode::OK, "a fresh sign-in may add a passkey");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn checks_without_a_host_fail_closed_once_an_app_is_restricted() {
     let h = harness().await;
     let admin = installed(&h, "laptop", &["admin"]).await;
@@ -1269,7 +1273,7 @@ async fn checks_without_a_host_fail_closed_once_an_app_is_restricted() {
     assert_eq!(h.authz_at(h2, &admin).await, StatusCode::OK);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn deleted_devices_stay_refused_with_allow_unknown() {
     let dir = temp_dir("retired");
     let app = cli_with(&dir, &["--authz-allow-unknown"]).build().await.unwrap();
@@ -1309,7 +1313,7 @@ impl tegata::store::Store for FailingStore {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_replica_that_cannot_reload_stops_answering() {
     let dir = temp_dir("stale");
     let store = Arc::new(FailingStore::default());
@@ -1325,7 +1329,7 @@ async fn a_replica_that_cannot_reload_stops_answering() {
     assert_eq!(h.authz(&fp).await, StatusCode::OK);
 
     store.failing.store(true, std::sync::atomic::Ordering::SeqCst);
-    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    tokio::time::advance(std::time::Duration::from_millis(1200)).await;
     assert!(h.app.db.refresh().await.is_err());
     assert_eq!(h.authz(&fp).await, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(health(tegata::router(h.app.clone())).await, StatusCode::SERVICE_UNAVAILABLE);
@@ -1335,4 +1339,34 @@ async fn a_replica_that_cannot_reload_stops_answering() {
     h.app.db.refresh().await.unwrap();
     assert_eq!(h.authz(&fp).await, StatusCode::OK);
     assert_eq!(health(tegata::router(h.app.clone())).await, StatusCode::OK);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unused_link_stops_working_when_it_expires() {
+    let clock = tegata::clock::FakeClock::starting_now();
+    let h = harness_on(clock.clone()).await;
+    let (status, created) = h.json("POST", "/api/devices", Some(json!({"name": "phone"}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let token = token_of(&created);
+
+    clock.advance(time::Duration::minutes(29));
+    let (status, _) = h.json("GET", &format!("/api/enroll/{token}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    clock.advance(time::Duration::minutes(1));
+    let (status, _) = h.json("GET", &format!("/api/enroll/{token}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = h.call("GET", &format!("/enroll/{token}/device.p12"), None, false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn version_and_health_answer_without_a_session() {
+    let h = harness().await;
+    let (status, body, _) = h.call("GET", "/version", None, false).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body, json!({ "version": env!("CARGO_PKG_VERSION") }));
+    let (status, _, _) = h.call("GET", "/healthz", None, false).await;
+    assert_eq!(status, StatusCode::OK);
 }
