@@ -297,7 +297,6 @@ pub async fn add_app(
 
 #[derive(Deserialize)]
 pub struct AppRuleBody {
-    restricted: bool,
     #[serde(default)]
     groups: Vec<String>,
     #[serde(default)]
@@ -311,16 +310,12 @@ pub async fn set_app_rule(
     Path(host): Path<String>,
     Json(body): Json<AppRuleBody>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        app.set_app_rule(&caller, body.confirm_lockout, &host, body.restricted, &body.groups)
-            .await?,
-    ))
+    Ok(Json(app.set_app_rule(&caller, body.confirm_lockout, &host, &body.groups).await?))
 }
 
 #[derive(Deserialize)]
 pub struct AppRulesBody {
     hosts: Vec<String>,
-    restricted: bool,
     #[serde(default)]
     groups: Vec<String>,
     #[serde(default)]
@@ -333,16 +328,7 @@ pub async fn set_app_rules(
     caller: Caller,
     Json(body): Json<AppRulesBody>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        app.set_app_rules(
-            &caller,
-            body.confirm_lockout,
-            &body.hosts,
-            body.restricted,
-            &body.groups,
-        )
-        .await?,
-    ))
+    Ok(Json(app.set_app_rules(&caller, body.confirm_lockout, &body.hosts, &body.groups).await?))
 }
 
 pub async fn remove_app(

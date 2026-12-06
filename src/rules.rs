@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::authz::xfcc_hash;
 use crate::error::{ApiError, ApiResult};
-use crate::model::{AppRule, CertState, DeviceView, State};
+use crate::model::{AppRule, AppView, CertState, DeviceView, EVERYONE, State};
 use time::OffsetDateTime;
 
 /// Fingerprint of the client certificate behind an admin request, from the gateway's
@@ -105,18 +105,22 @@ impl App {
     /// Why the caller's certificate cannot reach tegata under `state`, if it cannot.
     fn caller_shut_out(&self, state: &State, caller: &Caller) -> Option<String> {
         let own = self.own_host()?;
-        let rule = state.apps.iter().find(|a| a.host == own).filter(|r| r.restricted)?;
-        let allowed = rule.groups.join(", ");
+        let rule = state.apps.iter().find(|a| a.host == own);
+        let allowed = rule.map(|r| r.groups.join(", ")).unwrap_or_default();
         match caller_device(state, caller, self.clock.now()) {
             CallerDevice::Unidentified => None,
-            CallerDevice::Device { groups, .. } if rule.admits(groups) => None,
+            CallerDevice::Device { groups, .. } if rule.is_some_and(|r| r.admits(groups)) => None,
+            CallerDevice::Device { .. } if allowed.is_empty() => {
+                Some(format!("{own} would admit no device at all."))
+            }
             CallerDevice::Device { name, .. } => Some(format!(
                 "{own} would only admit {allowed}, and {name}, the device you are using, is in \
                  none of them."
             )),
+            CallerDevice::Foreign if rule.is_some_and(AppRule::admits_everyone) => None,
             CallerDevice::Foreign => Some(format!(
-                "This browser presents a certificate tegata did not issue, and those never \
-                 pass a restricted app like {own}."
+                "This browser presents a certificate tegata did not issue, and those only pass \
+                 apps open to {EVERYONE}, which {own} would no longer be."
             )),
         }
     }
@@ -142,10 +146,28 @@ impl App {
         Ok(out)
     }
 
-    pub fn apps(&self) -> Vec<AppRule> {
-        let mut apps = self.db.read().apps.clone();
+    pub fn apps(&self) -> Vec<AppView> {
+        let mut apps: Vec<AppView> = self.db.read().apps.iter().map(AppView::from).collect();
         apps.sort_by(|a, b| a.host.cmp(&b.host));
         apps
+    }
+
+    pub async fn with_default_deny(self) -> anyhow::Result<Self> {
+        if self.db.read().default_deny {
+            return Ok(self);
+        }
+        let own = self.own_host();
+        let migrated = self
+            .db
+            .update(|s| Ok::<_, anyhow::Error>(s.migrate_to_default_deny(own.as_deref())))
+            .await?;
+        if migrated {
+            tracing::warn!(
+                group = EVERYONE,
+                "default deny: every device and every previously open app is now in this group"
+            );
+        }
+        Ok(self)
     }
 
     pub fn groups(&self) -> Vec<String> {
@@ -162,7 +184,7 @@ impl App {
         all
     }
 
-    pub async fn add_app(&self, host: &str) -> ApiResult<AppRule> {
+    pub async fn add_app(&self, host: &str) -> ApiResult<AppView> {
         let host =
             normalize_host(host).ok_or_else(|| ApiError::bad_request("not a valid hostname"))?;
         self.db
@@ -172,13 +194,14 @@ impl App {
                 }
                 let rule = AppRule {
                     host: host.clone(),
-                    restricted: false,
+                    legacy_restricted: true,
                     groups: Vec::new(),
                     first_seen: None,
                     last_seen: None,
                 };
-                s.apps.push(rule.clone());
-                Ok(rule)
+                let view = AppView::from(&rule);
+                s.apps.push(rule);
+                Ok(view)
             })
             .await
     }
@@ -188,11 +211,9 @@ impl App {
         caller: &Caller,
         confirmed: bool,
         host: &str,
-        restricted: bool,
         groups: &[String],
-    ) -> ApiResult<AppRule> {
-        let mut rules =
-            self.set_app_rules(caller, confirmed, &[host.to_owned()], restricted, groups).await?;
+    ) -> ApiResult<AppView> {
+        let mut rules = self.set_app_rules(caller, confirmed, &[host.to_owned()], groups).await?;
         Ok(rules.remove(0))
     }
 
@@ -202,9 +223,8 @@ impl App {
         caller: &Caller,
         confirmed: bool,
         hosts: &[String],
-        restricted: bool,
         groups: &[String],
-    ) -> ApiResult<Vec<AppRule>> {
+    ) -> ApiResult<Vec<AppView>> {
         let mut wanted = Vec::new();
         for raw in hosts {
             let host = normalize_host(raw).ok_or(ApiError::NotFound)?;
@@ -216,9 +236,6 @@ impl App {
             return Err(ApiError::bad_request("pick at least one app"));
         }
         let groups = clean_groups(groups)?;
-        if restricted && groups.is_empty() {
-            return Err(ApiError::bad_request("a restricted app needs at least one group"));
-        }
         let rules = self
             .db
             .update(|s| {
@@ -230,22 +247,28 @@ impl App {
                             .iter_mut()
                             .find(|a| &a.host == host)
                             .ok_or(ApiError::NotFound)?;
-                        app.restricted = restricted;
+                        app.legacy_restricted = true;
                         app.groups.clone_from(&groups);
-                        changed.push(app.clone());
+                        changed.push(AppView::from(&*app));
                     }
                     Ok(changed)
                 })
             })
             .await?;
         for rule in &rules {
-            tracing::info!(host = %rule.host, restricted, groups = ?rule.groups, "app rule changed");
+            tracing::info!(host = %rule.host, groups = ?rule.groups, "app rule changed");
         }
         Ok(rules)
     }
 
     pub async fn remove_app(&self, host: &str) -> ApiResult<()> {
         let host = normalize_host(host).ok_or(ApiError::NotFound)?;
+        if self.own_host().as_deref() == Some(host.as_str()) {
+            return Err(ApiError::Conflict(format!(
+                "{host} is tegata itself: removing it would close it to every device. Change its \
+                 groups instead."
+            )));
+        }
         self.db
             .update(|s| {
                 let before = s.apps.len();

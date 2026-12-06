@@ -292,7 +292,7 @@ impl Cli {
         if db.read().passkeys.is_empty() && configured_token.is_none() {
             self.hand_out_setup_token(&settings.setup_token).await;
         }
-        Ok(App::new(settings, db, ca, auth, trust, identities, clock))
+        App::new(settings, db, ca, auth, trust, identities, clock).with_default_deny().await
     }
 }
 

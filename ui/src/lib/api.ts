@@ -58,12 +58,11 @@ export type Config = {
 export type EnrollInfo = { device_name: string; expires_at: string };
 export type App = {
 	host: string;
-	restricted: boolean;
 	groups: string[];
 	first_seen: string | null;
 	last_seen: string | null;
 };
-export type AppAccess = { restricted: boolean; groups: string[] };
+export type AppAccess = { groups: string[] };
 
 export class ApiError extends Error {
 	constructor(

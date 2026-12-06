@@ -53,7 +53,7 @@
 			name = device?.name ?? '';
 			owner = device?.owner ?? '';
 			validity = String(config?.validity_days.default ?? presets[0] ?? 365);
-			groups = [];
+			groups = device ? [] : ['everyone'];
 			error = '';
 			if (!device) {
 				api.groups().then(

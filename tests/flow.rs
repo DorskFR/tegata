@@ -124,7 +124,7 @@ impl Harness {
     }
 
     async fn authz(&self, fingerprint: &str) -> StatusCode {
-        self.authz_at("/authz/some/path", fingerprint).await
+        self.authz_full("/authz/some/path", fingerprint, Some("tegata.test")).await
     }
 
     async fn authz_at(&self, uri: &str, fingerprint: &str) -> StatusCode {
@@ -229,7 +229,7 @@ async fn device_lifecycle() {
         .json(
             "POST",
             "/api/devices",
-            Some(json!({"name": "phone", "owner": "me", "validity_days": 30})),
+            Some(json!({"name": "phone", "owner": "me", "groups": ["everyone"], "validity_days": 30})),
         )
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
@@ -275,7 +275,11 @@ async fn device_lifecycle() {
 
     assert_eq!(h.authz(&first_fp).await, StatusCode::OK);
     for uri in ["/authz", "/authz/", "/authz?q=1", "/elsewhere"] {
-        assert_eq!(h.authz_at(uri, &first_fp).await, StatusCode::OK, "{uri}");
+        assert_eq!(
+            h.authz_full(uri, &first_fp, Some("tegata.test")).await,
+            StatusCode::OK,
+            "{uri}"
+        );
     }
     assert_eq!(h.authz(&first_fp.to_uppercase()).await, StatusCode::OK);
     assert_eq!(h.authz("00ff").await, StatusCode::FORBIDDEN);
@@ -419,36 +423,37 @@ async fn app_rules() {
     let admin = installed(&h, "laptop", &["Admin", "family"]).await;
     let kid = installed(&h, "tablet", &["family"]).await;
 
-    assert_eq!(h.authz_host("Media.Example.com:443", &kid).await, StatusCode::OK);
-    assert_eq!(h.authz_host("nas.example.com", &admin).await, StatusCode::OK);
+    assert_eq!(
+        h.authz_host("Media.Example.com:443", &kid).await,
+        StatusCode::FORBIDDEN,
+        "an app nobody granted admits nobody"
+    );
+    assert_eq!(h.authz_host("nas.example.com", &admin).await, StatusCode::FORBIDDEN);
     h.app.flush_seen().await.unwrap();
     let (_, apps) = h.json("GET", "/api/apps", None).await;
     let hosts: Vec<&str> =
         apps.as_array().unwrap().iter().map(|a| a["host"].as_str().unwrap()).collect();
-    assert_eq!(hosts, ["media.example.com", "nas.example.com"], "apps are learned from traffic");
-    assert_eq!(apps[0]["restricted"], false);
+    assert_eq!(
+        hosts,
+        ["media.example.com", "nas.example.com", "tegata.test"],
+        "apps are learned from traffic, tegata's own host is seeded"
+    );
+    assert_eq!(apps[0]["groups"], json!([]));
+    assert!(apps[0].get("restricted").is_none());
     assert!(apps[0]["first_seen"].is_string());
+    assert_eq!(apps[2]["groups"], json!(["everyone"]));
 
-    let (status, _) =
-        h.json("PUT", "/api/apps/nas.example.com", Some(json!({"restricted": true}))).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "restricting needs a group");
-    let (status, rule) = h
-        .json(
-            "PUT",
-            "/api/apps/nas.example.com",
-            Some(json!({"restricted": true, "groups": ["ADMIN"]})),
-        )
-        .await;
+    let (status, rule) =
+        h.json("PUT", "/api/apps/nas.example.com", Some(json!({"groups": ["ADMIN"]}))).await;
     assert_eq!(status, StatusCode::OK, "{rule}");
     assert_eq!(rule["groups"], json!(["admin"]));
+    let (status, _) =
+        h.json("PUT", "/api/apps/media.example.com", Some(json!({"groups": ["family"]}))).await;
+    assert_eq!(status, StatusCode::OK);
 
     assert_eq!(h.authz_host("nas.example.com", &admin).await, StatusCode::OK);
     assert_eq!(h.authz_host("nas.example.com", &kid).await, StatusCode::FORBIDDEN);
-    assert_eq!(
-        h.authz_host("media.example.com", &kid).await,
-        StatusCode::OK,
-        "open apps stay open"
-    );
+    assert_eq!(h.authz_host("media.example.com", &kid).await, StatusCode::OK);
     assert_eq!(
         h.authz_with(
             "/authz/",
@@ -473,7 +478,15 @@ async fn app_rules() {
     assert_eq!(h.authz_host("nas.example.com", &kid).await, StatusCode::OK);
 
     let (_, groups) = h.json("GET", "/api/groups", None).await;
-    assert_eq!(groups, json!(["admin", "family"]));
+    assert_eq!(groups, json!(["admin", "everyone", "family"]));
+
+    let (status, _) = h.json("PUT", "/api/apps/nas.example.com", Some(json!({"groups": []}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        h.authz_host("nas.example.com", &admin).await,
+        StatusCode::FORBIDDEN,
+        "an app without groups admits nobody"
+    );
 
     let (status, _) = h.json("POST", "/api/apps", Some(json!({"host": "new.example.com"}))).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -483,6 +496,8 @@ async fn app_rules() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = h.json("DELETE", "/api/apps/new.example.com", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = h.json("DELETE", "/api/apps/TEGATA.test", None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "tegata's own host is never dropped");
     let (status, _) =
         h.json("PATCH", &format!("/api/devices/{id}"), Some(json!({"groups": ["a b"]}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -491,20 +506,19 @@ async fn app_rules() {
 #[tokio::test(start_paused = true)]
 async fn admins_cannot_lock_themselves_out() {
     let h = harness().await;
-    let laptop = installed(&h, "laptop", &["admin"]).await;
-    let tablet = installed(&h, "tablet", &["family"]).await;
+    let laptop = installed(&h, "laptop", &["admin", "everyone"]).await;
+    let tablet = installed(&h, "tablet", &["everyone", "family"]).await;
     let foreign = "00aa";
-    for host in ["tegata.test", "nas.example.com"] {
-        h.json("POST", "/api/apps", Some(json!({"host": host}))).await;
-    }
-    let both = json!({"hosts": ["tegata.test", "nas.example.com"], "restricted": true, "groups": ["admin"]});
+    h.json("POST", "/api/apps", Some(json!({"host": "nas.example.com"}))).await;
+    let both = json!({"hosts": ["tegata.test", "nas.example.com"], "groups": ["admin"]});
 
     let (status, err) = h.json_from(&tablet, "PUT", "/api/apps", Some(both.clone())).await;
     assert_eq!(status, StatusCode::CONFLICT, "{err}");
     assert_eq!(err["lockout"], true);
     assert!(err["error"].as_str().unwrap().contains("tablet"), "{err}");
     let (_, apps) = h.json("GET", "/api/apps", None).await;
-    assert!(apps.as_array().unwrap().iter().all(|a| a["restricted"] == false), "nothing changed");
+    assert_eq!(apps[0]["groups"], json!([]), "nothing changed");
+    assert_eq!(apps[1]["groups"], json!(["everyone"]), "nothing changed");
 
     let (status, err) = h.json_from(foreign, "PUT", "/api/apps", Some(both.clone())).await;
     assert_eq!(status, StatusCode::CONFLICT, "{err}");
@@ -514,6 +528,11 @@ async fn admins_cannot_lock_themselves_out() {
     assert_eq!(status, StatusCode::OK, "{rules}");
     assert_eq!(rules.as_array().unwrap().len(), 2);
     assert_eq!(h.authz_host("nas.example.com", &tablet).await, StatusCode::FORBIDDEN);
+
+    let (status, err) =
+        h.json_from(&laptop, "PUT", "/api/apps/tegata.test", Some(json!({"groups": []}))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(err["error"].as_str().unwrap().contains("no device"), "{err}");
 
     let (_, devices) = h.json("GET", "/api/devices", None).await;
     let id = devices.as_array().unwrap().iter().find(|d| d["name"] == "laptop").unwrap()["id"]
@@ -525,20 +544,15 @@ async fn admins_cannot_lock_themselves_out() {
     assert_eq!(status, StatusCode::CONFLICT, "dropping your own group warns");
     assert_eq!(err["lockout"], true);
     let (status, _) = h
-        .json_from(&tablet, "PUT", "/api/apps/nas.example.com", Some(json!({"restricted": false})))
+        .json_from(&tablet, "PUT", "/api/apps/nas.example.com", Some(json!({"groups": ["family"]})))
         .await;
     assert_eq!(status, StatusCode::OK, "other apps are not guarded");
     let (status, _) =
-        h.json("PUT", "/api/apps/tegata.test", Some(json!({"restricted": false}))).await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = h
-        .json(
-            "PUT",
-            "/api/apps",
-            Some(json!({"hosts": ["tegata.test"], "restricted": true, "groups": ["x"]})),
-        )
-        .await;
+        h.json("PUT", "/api/apps", Some(json!({"hosts": ["tegata.test"], "groups": ["x"]}))).await;
     assert_eq!(status, StatusCode::OK, "no certificate to protect without a gateway");
+    let (status, _) =
+        h.json("PUT", "/api/apps/tegata.test", Some(json!({"groups": ["everyone"]}))).await;
+    assert_eq!(status, StatusCode::OK);
 
     let mut confirmed = both;
     confirmed["confirm_lockout"] = json!(true);
@@ -548,27 +562,20 @@ async fn admins_cannot_lock_themselves_out() {
 
     let (_, config) = h.json_from(&laptop, "GET", "/api/config", None).await;
     assert_eq!(config["own_host"], "tegata.test");
-    assert_eq!(config["this_device"], json!({"name": "laptop", "groups": ["admin"]}));
+    assert_eq!(config["this_device"], json!({"name": "laptop", "groups": ["admin", "everyone"]}));
     let (_, config) = h.json_from(foreign, "GET", "/api/config", None).await;
     assert_eq!(config["this_device"], json!({"name": null}));
 
     let (status, _) = h
-        .json_from(
-            &laptop,
-            "PUT",
-            "/api/apps",
-            Some(json!({"hosts": ["nope.example.com"], "restricted": false})),
-        )
+        .json_from(&laptop, "PUT", "/api/apps", Some(json!({"hosts": ["nope.example.com"]})))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = h
-        .json_from(&laptop, "PUT", "/api/apps", Some(json!({"hosts": [], "restricted": false})))
-        .await;
+    let (status, _) = h.json_from(&laptop, "PUT", "/api/apps", Some(json!({"hosts": []}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test(start_paused = true)]
-async fn unknown_certificates_only_reach_open_apps() {
+async fn unknown_certificates_only_reach_apps_open_to_everyone() {
     let dir = std::env::temp_dir().join(format!("tegata-unknown-{}", uuid::Uuid::new_v4()));
     let cli = <Cli as clap::Parser>::parse_from([
         "tegata",
@@ -583,15 +590,12 @@ async fn unknown_certificates_only_reach_open_apps() {
     let app: Arc<App> = Arc::new(cli.build().await.unwrap());
     let session = app.open_session(1).await.unwrap();
     let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
-    assert_eq!(h.authz_host("open.example.com", "00aa").await, StatusCode::OK);
-    h.app.flush_seen().await.unwrap();
-    h.json("POST", "/api/apps", Some(json!({"host": "locked.example.com"}))).await;
-    h.json(
-        "PUT",
-        "/api/apps/locked.example.com",
-        Some(json!({"restricted": true, "groups": ["admin"]})),
-    )
-    .await;
+    assert_eq!(h.authz_host("open.example.com", "00aa").await, StatusCode::FORBIDDEN);
+    assert_eq!(h.authz("00aa").await, StatusCode::OK, "tegata's own host is open to everyone");
+    for (host, group) in [("open.example.com", "everyone"), ("locked.example.com", "admin")] {
+        h.json("POST", "/api/apps", Some(json!({"host": host}))).await;
+        h.json("PUT", &format!("/api/apps/{host}"), Some(json!({"groups": [group]}))).await;
+    }
     assert_eq!(h.authz_host("locked.example.com", "00aa").await, StatusCode::FORBIDDEN);
     assert_eq!(h.authz_host("open.example.com", "00aa").await, StatusCode::OK);
 }
@@ -627,7 +631,9 @@ async fn replicas_share_sessions_links_and_rules() {
     let (status, _) = hb.json("GET", "/api/devices", None).await;
     assert_eq!(status, StatusCode::OK, "a session opened on one replica works on the other");
 
-    let (status, created) = ha.json("POST", "/api/devices", Some(json!({"name": "phone"}))).await;
+    let (status, created) = ha
+        .json("POST", "/api/devices", Some(json!({"name": "phone", "groups": ["everyone"]})))
+        .await;
     assert_eq!(status, StatusCode::CREATED);
     let token = token_of(&created);
     let (status, info) = hb.json("GET", &format!("/api/enroll/{token}"), None).await;
@@ -702,25 +708,30 @@ async fn service_identities_are_known_without_allow_unknown() {
     let session = app.open_session(1).await.unwrap();
     let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
 
+    assert_eq!(h.authz_host("artifact.example.com", &uploader).await, StatusCode::OK);
+    assert_eq!(
+        h.authz_host("artifact.example.com", &bot).await,
+        StatusCode::FORBIDDEN,
+        "unrestricted means open to everyone, and nobody opened it yet"
+    );
+    for host in ["open.example.com", "artifact.example.com", "locked.example.com"] {
+        h.json("POST", "/api/apps", Some(json!({"host": host}))).await;
+    }
+    let everywhere =
+        json!({"hosts": ["open.example.com", "artifact.example.com"], "groups": ["everyone"]});
+    let (status, _) = h.json("PUT", "/api/apps", Some(everywhere)).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(h.authz_host("open.example.com", &bot).await, StatusCode::OK);
     assert_eq!(h.authz_host("artifact.example.com", &bot).await, StatusCode::OK);
     assert_eq!(h.authz_host("artifact.example.com", &uploader).await, StatusCode::OK);
     assert_eq!(h.authz_host("open.example.com", &uploader).await, StatusCode::FORBIDDEN);
     assert_eq!(h.authz_host("open.example.com", &stranger).await, StatusCode::FORBIDDEN);
 
-    h.app.flush_seen().await.unwrap();
-    for host in ["artifact.example.com", "locked.example.com"] {
-        h.json("POST", "/api/apps", Some(json!({"host": host}))).await;
-    }
     let (status, _) = h
         .json(
             "PUT",
             "/api/apps",
-            Some(json!({
-                "hosts": ["artifact.example.com", "locked.example.com"],
-                "restricted": true,
-                "groups": ["admin"]
-            })),
+            Some(json!({"hosts": ["artifact.example.com", "locked.example.com"], "groups": ["admin"]})),
         )
         .await;
     assert_eq!(status, StatusCode::OK);
@@ -1257,17 +1268,16 @@ async fn adding_a_passkey_needs_a_recent_sign_in() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn checks_without_a_host_fail_closed_once_an_app_is_restricted() {
+async fn checks_without_a_host_are_refused() {
     let h = harness().await;
-    let admin = installed(&h, "laptop", &["admin"]).await;
-    let kid = installed(&h, "tablet", &["family"]).await;
-    assert_eq!(h.authz(&kid).await, StatusCode::OK, "nothing is restricted yet");
+    let admin = installed(&h, "laptop", &["admin", "everyone"]).await;
+    let kid = installed(&h, "tablet", &["everyone", "family"]).await;
+    assert_eq!(h.authz(&kid).await, StatusCode::OK);
+    assert_eq!(h.authz_at("/authz/", &kid).await, StatusCode::FORBIDDEN, "no host, no pass");
     h.json("POST", "/api/apps", Some(json!({"host": "nas.example.com"}))).await;
-    let rule = json!({"restricted": true, "groups": ["admin"]});
-    let (status, _) = h.json("PUT", "/api/apps/nas.example.com", Some(rule)).await;
+    let (status, _) =
+        h.json("PUT", "/api/apps/nas.example.com", Some(json!({"groups": ["admin"]}))).await;
     assert_eq!(status, StatusCode::OK);
-
-    assert_eq!(h.authz(&kid).await, StatusCode::FORBIDDEN, "no host, no free pass");
     let h2 = "http://nas.example.com/authz/";
     assert_eq!(h.authz_at(h2, &kid).await, StatusCode::FORBIDDEN, "authority from the URI");
     assert_eq!(h.authz_at(h2, &admin).await, StatusCode::OK);
@@ -1280,7 +1290,7 @@ async fn deleted_devices_stay_refused_with_allow_unknown() {
     let app: Arc<App> = Arc::new(app);
     let session = app.open_session(1).await.unwrap();
     let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
-    let fp = installed(&h, "stolen laptop", &[]).await;
+    let fp = installed(&h, "stolen laptop", &["everyone"]).await;
     let id = h.app.db.read().devices[0].id;
     h.json("POST", &format!("/api/devices/{id}/revoke"), None).await;
     let (status, _, _) = h.call("DELETE", &format!("/api/devices/{id}"), None, true).await;
@@ -1321,7 +1331,7 @@ async fn a_replica_that_cannot_reload_stops_answering() {
     let app: Arc<App> = Arc::new(cli.build_with_store(Some(store.clone())).await.unwrap());
     let session = app.open_session(1).await.unwrap();
     let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
-    let fp = installed(&h, "phone", &[]).await;
+    let fp = installed(&h, "phone", &["everyone"]).await;
     let health = |router: axum::Router| async move {
         let req = Request::builder().uri("/healthz").body(Body::empty()).unwrap();
         router.oneshot(req).await.unwrap().status()

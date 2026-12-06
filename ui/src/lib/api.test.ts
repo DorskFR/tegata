@@ -40,7 +40,7 @@ describe('api urls', () => {
 			return new Response('{}', { status: 200 });
 		});
 		try {
-			await api.apps.update('a/b.example.com', { restricted: true, groups: ['x'] });
+			await api.apps.update('a/b.example.com', { groups: ['x'] });
 			await api.apps.remove('c d');
 			await api.devices.setGroups('id/1', ['g']);
 		} finally {
@@ -53,7 +53,7 @@ describe('api urls', () => {
 		]);
 		expect(calls.map(([, init]) => init?.method)).toEqual(['PUT', 'DELETE', 'PATCH']);
 		expect(calls.map(([, init]) => init?.body)).toEqual([
-			'{"restricted":true,"groups":["x"],"confirm_lockout":false}',
+			'{"groups":["x"],"confirm_lockout":false}',
 			'{}',
 			'{"groups":["g"],"confirm_lockout":false}'
 		]);
@@ -69,7 +69,7 @@ describe('api urls', () => {
 		});
 		try {
 			const err = await api.apps
-				.updateMany(['a.example.com', 'b.example.com'], { restricted: false, groups: [] }, true)
+				.updateMany(['a.example.com', 'b.example.com'], { groups: [] }, true)
 				.catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(ApiError);
 			expect((err as ApiError).lockout).toBe(true);
@@ -80,7 +80,7 @@ describe('api urls', () => {
 		expect(calls[0]?.[0]).toBe('/api/apps');
 		expect(calls[0]?.[1]?.method).toBe('PUT');
 		expect(calls[0]?.[1]?.body).toBe(
-			'{"hosts":["a.example.com","b.example.com"],"restricted":false,"groups":[],"confirm_lockout":true}'
+			'{"hosts":["a.example.com","b.example.com"],"groups":[],"confirm_lockout":true}'
 		);
 	});
 });

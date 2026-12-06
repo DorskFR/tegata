@@ -131,10 +131,10 @@ fn denied_page(reason: &DenyReason) -> Response {
     let (title, detail, facts, hint) = match reason {
         DenyReason::NotAllowed { device, host } => (
             "This device is not allowed on this app",
-            "The app is restricted to some device groups, and this device is in none of them.",
+            "This device shares no group with the app.",
             fact("Device", device) + &fact("App", host),
-            "<strong>Need access?</strong> Add the device to one of the app's groups, or open \
-             the app to every device, from tegata's Apps page.",
+            "<strong>Need access?</strong> Give the device one of the app's groups, or the app \
+             one of the device's groups, from tegata's Apps page.",
         ),
         DenyReason::NoLongerValid { device } => (
             "This certificate no longer works",

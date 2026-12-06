@@ -109,17 +109,17 @@ cert; the old one is revoked automatically the first time the new one is downloa
 ## Apps
 
 Apps are hostnames behind the gateway. tegata learns them from `/authz` traffic, or
-they can be added by hand. An app is open to every valid device until it is
-`restricted`; then only devices sharing one of its `groups` pass. Certificates tegata
-did not issue (allowed with `TEGATA_AUTHZ_ALLOW_UNKNOWN`) only pass open apps.
+they can be added by hand. Only devices sharing one of an app's `groups` pass; a new app
+has none and admits nobody. Certificates tegata did not issue (allowed with
+`TEGATA_AUTHZ_ALLOW_UNKNOWN`) only pass apps open to `everyone`.
 [Service identities](deployment.md#service-identities) pass the hosts they declare.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/apps` | | `App[]`, sorted by host |
 | POST | `/api/apps` | `{ "host": string }` | `201 App` |
-| PUT | `/api/apps` | `{ "hosts": string[], "restricted": boolean, "groups": string[], "confirm_lockout"?: boolean }` | `App[]`, every host changed in one write |
-| PUT | `/api/apps/{host}` | `{ "restricted": boolean, "groups": string[], "confirm_lockout"?: boolean }` | `App` (restricted needs a group) |
+| PUT | `/api/apps` | `{ "hosts": string[], "groups": string[], "confirm_lockout"?: boolean }` | `App[]`, every host changed in one write |
+| PUT | `/api/apps/{host}` | `{ "groups": string[], "confirm_lockout"?: boolean }` | `App` (no groups closes it) |
 | DELETE | `/api/apps/{host}` | | `204` (comes back if traffic continues) |
 | GET | `/api/groups` | | `string[]`, every group used by a device or an app |
 
@@ -131,7 +131,6 @@ changes nothing; resend it with `"confirm_lockout": true` to apply it anyway.
 ```ts
 type App = {
   host: string;
-  restricted: boolean;
   groups: string[];
   first_seen: string | null;
   last_seen: string | null;
@@ -158,5 +157,5 @@ link. A token works for one download and expires after `enrollment_minutes`.
 | GET | `/ca.crt` | CA certificate, PEM |
 | GET | `/crl.pem` | current CRL, PEM |
 | GET | `/healthz` | `ok`; `503` while the state is too old to decide on |
-| GET | `/version` | `{"version":"0.12.0"}` |
+| GET | `/version` | `{"version":"0.13.0"}` |
 | any | `/authz/*` | Envoy ext_authz check on the separate `TEGATA_AUTHZ_LISTEN` port (default `:8081`): `200` for an active device cert, `403` otherwise |

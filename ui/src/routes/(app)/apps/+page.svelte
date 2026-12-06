@@ -80,7 +80,7 @@
 		const save = async (confirmed: boolean) => {
 			await api.apps.updateMany(hosts, access, confirmed);
 			toasts.ok(
-				access.restricted ? m.apps_restricted_toast({ what }) : m.apps_opened_toast({ what })
+				access.groups.length ? m.apps_access_saved_toast({ what }) : m.apps_closed_toast({ what })
 			);
 			if (hosts.length > 1) selected = [];
 			await refresh();
@@ -235,9 +235,9 @@
 						</Text>
 					</div>
 					<div class="cell access">
-						{#if app.restricted}
+						{#if app.groups.length}
 							<span class="access-row">
-								<Badge tone="warn" size="sm" icon="lock">{m.apps_restricted_to()}</Badge>
+								<Badge tone="ok" size="sm" icon="unlock">{m.apps_open_to()}</Badge>
 								<ul class="groups" aria-label={m.apps_allowed_groups()}>
 									{#each app.groups as g (g)}
 										<li><GroupBadge group={g} /></li>
@@ -245,7 +245,7 @@
 								</ul>
 							</span>
 						{:else}
-							<Badge tone="ok" size="sm" icon="unlock">{m.apps_open()}</Badge>
+							<Badge tone="warn" size="sm" icon="lock">{m.apps_closed()}</Badge>
 						{/if}
 					</div>
 					<div class="cell actions">
