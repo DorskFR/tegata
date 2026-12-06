@@ -22,7 +22,7 @@ and CRL to the gateway.
 - One-time link: iOS profile, `.p12` elsewhere ([details](docs/devices.md)).
 - Rotation without downtime.
 - CA and CRL in a Kubernetes ConfigMap, or PEM over HTTP.
-- Envoy `ext_authz`: last seen, instant revocation, per-app access by group.
+- Envoy `ext_authz`: last seen, instant revocation, default-deny per-app access by group.
 - Passkey-only admin login.
 
 <picture>
@@ -59,7 +59,7 @@ Open http://localhost:8080, paste the setup token, register the admin passkey.
 # compose.yaml
 services:
   tegata:
-    image: ghcr.io/dorskfr/tegata:0.12.0
+    image: ghcr.io/dorskfr/tegata:0.13.0
     ports: ["8080:8080"]
     volumes: ["./data:/data"]
     environment:

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, Field, Modal, Switch, Text } from '@dorsk/tsumikit';
+	import { Button, Field, Modal, Text } from '@dorsk/tsumikit';
 	import { api, type App, type AppAccess } from '#lib/api';
 	import { m } from '#paraglide/messages.js';
 	import GroupsInput from './GroupsInput.svelte';
@@ -22,19 +22,12 @@
 			: m.app_access_title_many({ count: apps.length })
 	);
 
-	function sharedAccess(list: App[]): AppAccess {
+	function sharedGroups(list: App[]): string[] {
 		const [first, ...others] = list;
-		const same =
-			first &&
-			others.every(
-				(a) => a.restricted === first.restricted && a.groups.join() === first.groups.join()
-			);
-		return same
-			? { restricted: first.restricted, groups: [...first.groups] }
-			: { restricted: false, groups: [] };
+		const same = first && others.every((a) => a.groups.join() === first.groups.join());
+		return same ? [...first.groups] : [];
 	}
 
-	let restricted = $state(false);
 	let groups = $state<string[]>([]);
 	let suggestions = $state<string[]>([]);
 	let error = $state('');
@@ -42,7 +35,7 @@
 
 	$effect(() => {
 		if (open) {
-			({ restricted, groups } = sharedAccess(apps));
+			groups = sharedGroups(apps);
 			error = '';
 			api.groups().then(
 				(g) => (suggestions = g),
@@ -53,14 +46,10 @@
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
-		if (restricted && input && !input.flush()) return;
-		if (restricted && groups.length === 0) {
-			error = m.app_access_groups_required();
-			return;
-		}
+		if (input && !input.flush()) return;
 		error = '';
 		try {
-			await onsubmit({ restricted, groups: restricted ? groups : [] });
+			await onsubmit({ groups });
 			open = false;
 		} catch (err) {
 			error = err instanceof Error ? err.message : m.common_something_went_wrong();
@@ -76,30 +65,13 @@
 					{m.app_access_replaces({ hosts: apps.map((a) => a.host).join(', ') })}
 				</Text>
 			{/if}
-			<div class="toggle">
-				<Switch
-					id="app-restricted"
-					bind:checked={restricted}
-					label={m.app_access_restrict_label()}
-				/>
-				<div class="toggle-text">
-					<label for="app-restricted">{m.app_access_restrict_label()}</label>
-					<Text size="sm" tone="muted">
-						{restricted ? m.app_access_restricted_help() : m.app_access_open_help()}
-					</Text>
-				</div>
-			</div>
-			{#if restricted}
-				<Field label={m.app_access_groups_label()} for="app-groups" hint={m.groups_hint()}>
-					<GroupsInput
-						bind:this={input}
-						id="app-groups"
-						bind:value={groups}
-						{suggestions}
-						invalid={error !== '' && groups.length === 0}
-					/>
-				</Field>
-			{/if}
+			<Field
+				label={m.app_access_groups_label()}
+				for="app-groups"
+				hint={`${groups.length ? m.app_access_groups_help() : m.app_access_nobody_help()} ${m.groups_hint()}`}
+			>
+				<GroupsInput bind:this={input} id="app-groups" bind:value={groups} {suggestions} />
+			</Field>
 			{#if error}
 				<p class="error" role="alert">{error}</p>
 			{/if}
@@ -120,19 +92,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-4);
-	}
-	.toggle {
-		display: flex;
-		align-items: flex-start;
-		gap: var(--sp-3);
-	}
-	.toggle-text {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-	.toggle-text label {
-		font-weight: 500;
 	}
 	.error {
 		margin: 0;

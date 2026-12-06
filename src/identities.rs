@@ -4,14 +4,15 @@ use std::sync::{Arc, RwLock};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 
+use crate::model::AppRule;
 use crate::rules::normalize_host;
 
 /// Where a service identity may go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hosts {
-    /// Every app that is not restricted to device groups.
+    /// Every app open to the `everyone` group.
     Unrestricted,
-    /// Only these hosts, restricted or not.
+    /// Only these hosts, whatever their groups.
     Only(Vec<String>),
 }
 
@@ -24,9 +25,9 @@ pub struct ServiceIdentity {
 }
 
 impl ServiceIdentity {
-    pub fn admits(&self, host: Option<&str>, restricted: bool) -> bool {
+    pub fn admits(&self, host: Option<&str>, rule: Option<&AppRule>) -> bool {
         match &self.hosts {
-            Hosts::Unrestricted => !restricted,
+            Hosts::Unrestricted => rule.is_some_and(AppRule::admits_everyone),
             Hosts::Only(list) => host.is_some_and(|h| list.iter().any(|l| l == h)),
         }
     }
@@ -172,12 +173,23 @@ mod tests {
             fingerprint_sha256: String::new(),
             hosts: Hosts::Unrestricted,
         };
-        assert!(open.admits(Some("x.example.com"), false));
-        assert!(open.admits(None, false));
-        assert!(!open.admits(Some("x.example.com"), true));
+        let rule = |groups: &[&str]| AppRule {
+            host: "x.example.com".into(),
+            legacy_restricted: true,
+            groups: groups.iter().map(|g| (*g).to_owned()).collect(),
+            first_seen: None,
+            last_seen: None,
+        };
+        let everyone = rule(&["everyone"]);
+        let family = rule(&["family"]);
+        assert!(open.admits(Some("x.example.com"), Some(&everyone)));
+        assert!(open.admits(None, Some(&everyone)));
+        assert!(!open.admits(Some("x.example.com"), Some(&family)));
+        assert!(!open.admits(Some("x.example.com"), None));
         let only = ServiceIdentity { hosts: Hosts::Only(vec!["x.example.com".into()]), ..open };
-        assert!(only.admits(Some("x.example.com"), true));
-        assert!(!only.admits(Some("y.example.com"), false));
-        assert!(!only.admits(None, false));
+        assert!(only.admits(Some("x.example.com"), Some(&family)));
+        assert!(only.admits(Some("x.example.com"), None));
+        assert!(!only.admits(Some("y.example.com"), Some(&everyone)));
+        assert!(!only.admits(None, Some(&everyone)));
     }
 }

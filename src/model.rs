@@ -20,6 +20,47 @@ pub struct State {
     pub retired: Vec<RetiredCert>,
     #[serde(default)]
     pub ceremonies: Vec<crate::ceremonies::CeremonyRecord>,
+    #[serde(default)]
+    pub default_deny: bool,
+}
+
+/// The group the default-deny migration gives every existing device and open app.
+pub const EVERYONE: &str = "everyone";
+
+impl State {
+    /// Turns apps open to every device into apps open to `everyone`, and puts every device
+    /// in it, so access is unchanged. Once only: later devices get groups explicitly.
+    pub fn migrate_to_default_deny(&mut self, own_host: Option<&str>) -> bool {
+        if self.default_deny {
+            return false;
+        }
+        let everyone = EVERYONE.to_owned();
+        if let Some(own) = own_host
+            && !self.apps.iter().any(|a| a.host == own)
+        {
+            self.apps.push(AppRule {
+                host: own.to_owned(),
+                legacy_restricted: false,
+                groups: Vec::new(),
+                first_seen: None,
+                last_seen: None,
+            });
+        }
+        for app in &mut self.apps {
+            if !app.legacy_restricted {
+                app.groups = vec![everyone.clone()];
+            }
+            app.legacy_restricted = true;
+        }
+        for d in &mut self.devices {
+            if !d.groups.contains(&everyone) {
+                d.groups.push(everyone.clone());
+                d.groups.sort();
+            }
+        }
+        self.default_deny = true;
+        true
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,13 +105,13 @@ pub struct EnrollmentRecord {
     pub expires_at: OffsetDateTime,
 }
 
-/// A hostname behind the gateway. Open to every valid device unless `restricted`, in
-/// which case only devices sharing one of `groups` pass.
+/// A hostname behind the gateway. Only devices sharing one of `groups` pass.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppRule {
     pub host: String,
-    #[serde(default)]
-    pub restricted: bool,
+    /// Always true once migrated, so tegata < 0.13 replicas deny like this one.
+    #[serde(rename = "restricted", default)]
+    pub legacy_restricted: bool,
     #[serde(default)]
     pub groups: Vec<String>,
     #[serde(with = "time::serde::rfc3339::option", default)]
@@ -79,9 +120,35 @@ pub struct AppRule {
     pub last_seen: Option<OffsetDateTime>,
 }
 
+/// An app as the API shows it.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct AppView {
+    pub host: String,
+    pub groups: Vec<String>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub first_seen: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_seen: Option<OffsetDateTime>,
+}
+
+impl From<&AppRule> for AppView {
+    fn from(r: &AppRule) -> Self {
+        Self {
+            host: r.host.clone(),
+            groups: r.groups.clone(),
+            first_seen: r.first_seen,
+            last_seen: r.last_seen,
+        }
+    }
+}
+
 impl AppRule {
     pub fn admits(&self, groups: &[String]) -> bool {
-        !self.restricted || groups.iter().any(|g| self.groups.contains(g))
+        groups.iter().any(|g| self.groups.contains(g))
+    }
+
+    pub fn admits_everyone(&self) -> bool {
+        self.groups.iter().any(|g| g == EVERYONE)
     }
 }
 
@@ -426,5 +493,41 @@ mod tests {
             DeviceView::new(&device(vec![expired]), later, expiring).status,
             DeviceStatus::Expired
         );
+    }
+
+    #[test]
+    fn default_deny_keeps_existing_access_and_runs_once() {
+        let legacy = serde_json::json!({
+            "apps": [
+                {"host": "media.example.com", "restricted": false, "groups": ["stale"]},
+                {"host": "nas.example.com", "restricted": true, "groups": ["admin"]}
+            ],
+            "devices": [{
+                "id": Uuid::nil(), "name": "phone", "owner": "", "groups": ["admin"],
+                "created_at": "2026-01-01T00:00:00Z", "certs": [], "last_seen": null
+            }]
+        });
+        let mut state: State = serde_json::from_value(legacy).unwrap();
+        assert!(state.migrate_to_default_deny(Some("tegata.example.com")));
+
+        let groups = |host: &str| {
+            state.apps.iter().find(|a| a.host == host).map(|a| a.groups.clone()).unwrap()
+        };
+        assert_eq!(groups("media.example.com"), ["everyone"]);
+        assert_eq!(groups("nas.example.com"), ["admin"]);
+        assert_eq!(groups("tegata.example.com"), ["everyone"]);
+        assert_eq!(state.devices[0].groups, ["admin", "everyone"]);
+        assert!(state.apps.iter().all(|a| a.admits(&state.devices[0].groups)));
+
+        let stored = serde_json::to_value(&state).unwrap();
+        assert!(
+            stored["apps"].as_array().unwrap().iter().all(|a| a["restricted"] == true),
+            "older replicas read every app as restricted"
+        );
+
+        let mut reloaded: State = serde_json::from_value(stored).unwrap();
+        reloaded.devices[0].groups = vec!["tonbo".into()];
+        assert!(!reloaded.migrate_to_default_deny(Some("tegata.example.com")));
+        assert_eq!(reloaded.devices[0].groups, ["tonbo"], "later devices keep their groups");
     }
 }

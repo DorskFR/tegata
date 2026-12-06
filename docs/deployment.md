@@ -84,7 +84,7 @@ extAuth:
 ```
 
 With `failOpen: true`, requests are let through whenever `/authz` errors or times out.
-Only the CRL still applies then: app restrictions, superseded certificates and
+Only the CRL still applies then: app access rules, superseded certificates and
 revocations the CA has not confirmed yet are not enforced. Without a certificate
 requirement on the route, connections without any certificate get through too.
 
@@ -108,8 +108,8 @@ at a JSON file, typically a mounted ConfigMap:
 
 - `fingerprint_sha256` is the SHA-256 of the DER certificate (`openssl x509 -noout
   -fingerprint -sha256`), colons optional. It pins one certificate: rotate it here.
-- `hosts: "unrestricted"` passes every app that is not restricted to groups.
-- A host list passes only those hosts, restricted or not.
+- `hosts: "unrestricted"` passes every app open to the `everyone` group.
+- A host list passes only those hosts, whatever their groups.
 
 tegata re-reads the file every 5 seconds. A file that does not parse stops startup, and
 on a reload it leaves the previous list in place. A certificate tegata issued always
@@ -120,7 +120,11 @@ wins over an identity with the same fingerprint.
 Every host seen on `/authz` shows up on the Apps page. The host is the check request's
 `Host`, which Envoy sets from the original request; `X-Forwarded-Host` is ignored.
 Allowed requests carry the device or identity name in `x-tegata-device`, with `%` and
-every byte outside printable ASCII percent-encoded. An app is open to every valid
-device until you restrict it to one or more groups; then only devices in one of those
-groups pass. tegata refuses a change that would lock the current browser's certificate
-out of tegata itself unless you confirm it. The API is in [api.md](api.md#apps).
+every byte outside printable ASCII percent-encoded.
+
+Access is denied by default: a device passes an app only when they share a group, and a
+host tegata has not been told about, or a check without a host, is refused. New devices
+are offered the `everyone` group; leave it out to keep a device to the apps you list.
+Upgrading from 0.12 puts every device and every app that was open into `everyone` once,
+so nothing changes until you edit the groups. tegata refuses a change that would lock the
+current browser's certificate out of tegata itself unless you confirm it. The API is in [api.md](api.md#apps).

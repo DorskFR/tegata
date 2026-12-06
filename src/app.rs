@@ -563,18 +563,11 @@ impl App {
                     .lock()
                     .await
                     .insert(fingerprint, Seen { at: t, ip: ip.clone(), user_agent });
-                if host.is_none() && state.apps.iter().any(|a| a.restricted) {
-                    tracing::warn!(device = %device.name, ?ip, "refused a check without a usable host while some apps are restricted");
-                    return AuthzDecision::Deny(DenyReason::NotAllowed {
-                        device: device.name.clone(),
-                        host: "(unknown host)".into(),
-                    });
-                }
-                if rule.is_some_and(|r| !r.admits(&device.groups)) {
+                if rule.is_none_or(|r| !r.admits(&device.groups)) {
                     tracing::info!(device = %device.name, ?host, ?ip, "device is not allowed on this app");
                     return AuthzDecision::Deny(DenyReason::NotAllowed {
                         device: device.name.clone(),
-                        host: host.unwrap_or_default(),
+                        host: host.unwrap_or_else(|| "(unknown host)".into()),
                     });
                 }
                 AuthzDecision::Allow { device: device.name.clone() }
@@ -593,7 +586,7 @@ impl App {
                     });
                 }
                 if let Some(identity) = self.identities.find(&fingerprint) {
-                    if identity.admits(host.as_deref(), rule.is_some_and(|r| r.restricted)) {
+                    if identity.admits(host.as_deref(), rule) {
                         tracing::debug!(identity = %identity.name, ?host, ?ip, "allowed a service identity");
                         return AuthzDecision::Allow { device: identity.name };
                     }
@@ -603,7 +596,7 @@ impl App {
                         host: host.unwrap_or_default(),
                     });
                 }
-                if self.settings.authz_allow_unknown && rule.is_none_or(|r| !r.restricted) {
+                if self.settings.authz_allow_unknown && rule.is_some_and(AppRule::admits_everyone) {
                     return AuthzDecision::AllowUnknown;
                 }
                 tracing::warn!(%fingerprint, ?ip, "rejected an unknown certificate");
@@ -630,7 +623,7 @@ impl App {
                         }
                         None => s.apps.push(AppRule {
                             host: host.clone(),
-                            restricted: false,
+                            legacy_restricted: true,
                             groups: Vec::new(),
                             first_seen: Some(*at),
                             last_seen: Some(*at),
