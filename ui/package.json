@@ -21,7 +21,7 @@
 		"readme:shots": "node scripts/readme-screenshots.mjs"
 	},
 	"dependencies": {
-		"@dorsk/hmm": "^0.11.1",
+		"@dorsk/hmm": "^0.12.0",
 		"@dorsk/kagi": "github:DorskFR/kagi#v0.2.1",
 		"@dorsk/tsumikit": "^0.101.0",
 		"uqr": "^0.1.3"
