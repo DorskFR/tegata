@@ -61,6 +61,8 @@ export type App = {
 	groups: string[];
 	first_seen: string | null;
 	last_seen: string | null;
+	/** Service identities that list this host: they pass it whatever its groups. */
+	identities: string[];
 };
 export type AppAccess = { groups: string[] };
 

@@ -247,6 +247,16 @@
 						{:else}
 							<Badge tone="warn" size="sm" icon="lock">{m.apps_closed()}</Badge>
 						{/if}
+						{#if app.identities.length}
+							<span class="access-row">
+								<Badge tone="info" size="sm" icon="key-round">{m.apps_identities()}</Badge>
+								<ul class="groups" aria-label={m.apps_identities_label()}>
+									{#each app.identities as name (name)}
+										<li><Badge size="sm" mono>{name}</Badge></li>
+									{/each}
+								</ul>
+							</span>
+						{/if}
 					</div>
 					<div class="cell actions">
 						<Button size="sm" variant="ghost" onclick={() => openAccess([app])}

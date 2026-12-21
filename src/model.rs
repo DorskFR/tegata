@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::identities::ServiceIdentity;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     #[serde(default)]
@@ -129,15 +131,22 @@ pub struct AppView {
     pub first_seen: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
     pub last_seen: Option<OffsetDateTime>,
+    /// Service identities that list this host, and so reach it whatever its groups.
+    pub identities: Vec<String>,
 }
 
-impl From<&AppRule> for AppView {
-    fn from(r: &AppRule) -> Self {
+impl AppView {
+    pub fn new(r: &AppRule, identities: &[ServiceIdentity]) -> Self {
         Self {
             host: r.host.clone(),
             groups: r.groups.clone(),
             first_seen: r.first_seen,
             last_seen: r.last_seen,
+            identities: identities
+                .iter()
+                .filter(|i| i.names_host(&r.host))
+                .map(|i| i.name.clone())
+                .collect(),
         }
     }
 }
