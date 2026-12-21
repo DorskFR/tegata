@@ -740,6 +740,17 @@ async fn service_identities_are_known_without_allow_unknown() {
     assert_eq!(h.authz_host("artifact.example.com", &uploader).await, StatusCode::OK);
     assert_eq!(h.authz_host("locked.example.com", &uploader).await, StatusCode::FORBIDDEN);
 
+    let (_, apps) = h.json("GET", "/api/apps", None).await;
+    let identities_of = |host: &str| {
+        apps.as_array().unwrap().iter().find(|a| a["host"] == host).unwrap()["identities"].clone()
+    };
+    assert_eq!(identities_of("artifact.example.com"), json!(["artifact-uploader"]));
+    assert_eq!(identities_of("locked.example.com"), json!([]));
+    assert_eq!(identities_of("open.example.com"), json!([]), "unrestricted names no host");
+    let (_, rule) =
+        h.json("PUT", "/api/apps/artifact.example.com", Some(json!({"groups": ["admin"]}))).await;
+    assert_eq!(rule["identities"], json!(["artifact-uploader"]));
+
     write(&format!(
         r#"[{{"name":"qa-bot","fingerprint_sha256":"{stranger}","hosts":"unrestricted"}}]"#
     ));

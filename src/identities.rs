@@ -25,10 +25,14 @@ pub struct ServiceIdentity {
 }
 
 impl ServiceIdentity {
+    pub fn names_host(&self, host: &str) -> bool {
+        matches!(&self.hosts, Hosts::Only(list) if list.iter().any(|l| l == host))
+    }
+
     pub fn admits(&self, host: Option<&str>, rule: Option<&AppRule>) -> bool {
         match &self.hosts {
             Hosts::Unrestricted => rule.is_some_and(AppRule::admits_everyone),
-            Hosts::Only(list) => host.is_some_and(|h| list.iter().any(|l| l == h)),
+            Hosts::Only(_) => host.is_some_and(|h| self.names_host(h)),
         }
     }
 }

@@ -147,7 +147,9 @@ impl App {
     }
 
     pub fn apps(&self) -> Vec<AppView> {
-        let mut apps: Vec<AppView> = self.db.read().apps.iter().map(AppView::from).collect();
+        let identities = self.identities.all();
+        let mut apps: Vec<AppView> =
+            self.db.read().apps.iter().map(|a| AppView::new(a, &identities)).collect();
         apps.sort_by(|a, b| a.host.cmp(&b.host));
         apps
     }
@@ -199,7 +201,7 @@ impl App {
                     first_seen: None,
                     last_seen: None,
                 };
-                let view = AppView::from(&rule);
+                let view = AppView::new(&rule, &self.identities.all());
                 s.apps.push(rule);
                 Ok(view)
             })
@@ -236,6 +238,7 @@ impl App {
             return Err(ApiError::bad_request("pick at least one app"));
         }
         let groups = clean_groups(groups)?;
+        let identities = self.identities.all();
         let rules = self
             .db
             .update(|s| {
@@ -249,7 +252,7 @@ impl App {
                             .ok_or(ApiError::NotFound)?;
                         app.legacy_restricted = true;
                         app.groups.clone_from(&groups);
-                        changed.push(AppView::from(&*app));
+                        changed.push(AppView::new(app, &identities));
                     }
                     Ok(changed)
                 })
