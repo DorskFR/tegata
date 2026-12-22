@@ -32,7 +32,7 @@
 	margin: var(--sp-8) auto 0;
 }
 
-@media (max-width: 30rem) {
+@media (max-width: 39.999rem) {
 	.center-card {
 		margin-top: var(--sp-4);
 	}

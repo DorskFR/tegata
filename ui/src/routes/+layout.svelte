@@ -175,7 +175,7 @@
 		margin-inline-start: auto;
 		flex: none;
 	}
-	@media (max-width: 30rem) {
+	@media (max-width: 39.999rem) {
 		.bar {
 			gap: var(--sp-2);
 			padding-inline: var(--sp-3);
