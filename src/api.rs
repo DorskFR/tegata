@@ -8,10 +8,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::app::{AppState, Download};
+use crate::app::AppState;
+use crate::apps::{Caller, CallerDevice, caller_device};
 use crate::auth::{Admin, ClientAddress, SESSION_COOKIE, is_signed_in};
-use crate::error::{ApiError, ApiResult};
-use crate::rules::{Caller, CallerDevice, caller_device};
+use crate::error::ApiResult;
 
 pub async fn session(State(app): State<AppState>, jar: CookieJar) -> Json<Value> {
     let setup_required = app.db.read().passkeys.is_empty();
@@ -136,113 +136,6 @@ pub async fn delete_passkey(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn devices(State(app): State<AppState>, _: Admin) -> impl IntoResponse {
-    Json(app.devices())
-}
-
-#[derive(Deserialize)]
-pub struct NewDevice {
-    name: String,
-    #[serde(default)]
-    owner: String,
-    #[serde(default)]
-    groups: Vec<String>,
-    validity_days: Option<u32>,
-}
-
-pub async fn create_device(
-    State(app): State<AppState>,
-    _: Admin,
-    Json(body): Json<NewDevice>,
-) -> ApiResult<impl IntoResponse> {
-    let created =
-        app.create_device(&body.name, &body.owner, &body.groups, body.validity_days).await?;
-    Ok((StatusCode::CREATED, Json(created)))
-}
-
-#[derive(Deserialize, Default)]
-pub struct Rotate {
-    validity_days: Option<u32>,
-}
-
-pub async fn rotate(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-    body: Option<Json<Rotate>>,
-) -> ApiResult<impl IntoResponse> {
-    let body = body.map(|b| b.0).unwrap_or_default();
-    Ok(Json(app.rotate(id, body.validity_days).await?))
-}
-
-pub async fn new_enrollment(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.new_enrollment(id).await?))
-}
-
-pub async fn revoke(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.revoke_device(id).await?))
-}
-
-pub async fn delete_device(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
-    app.delete_device(id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn enrollment(
-    State(app): State<AppState>,
-    Path(token): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let (device_name, expires_at) = app.enrollment_info(&token).await.ok_or(ApiError::NotFound)?;
-    Ok(Json(json!({
-        "device_name": device_name,
-        "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).map_err(|e| ApiError::Internal(e.into()))?,
-    })))
-}
-
-fn attachment(bytes: Vec<u8>, content_type: &'static str, name: &str, extension: &str) -> Response {
-    let stem: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
-        .collect();
-    let safe = format!("{stem}.{extension}");
-    let mut resp = bytes.into_response();
-    let headers = resp.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{safe}\"")) {
-        headers.insert(header::CONTENT_DISPOSITION, value);
-    }
-    resp
-}
-
-pub async fn download_profile(
-    State(app): State<AppState>,
-    Path(token): Path<String>,
-) -> ApiResult<Response> {
-    let (bytes, name) = app.download(&token, &Download::Profile).await?;
-    Ok(attachment(bytes, "application/x-apple-aspen-config", &name, "mobileconfig"))
-}
-
-pub async fn download_p12(
-    State(app): State<AppState>,
-    Path(token): Path<String>,
-) -> ApiResult<Response> {
-    let (bytes, name) = app.download(&token, &Download::Pkcs12).await?;
-    Ok(attachment(bytes, "application/x-pkcs12", &name, "p12"))
-}
-
 pub async fn ca_pem(State(app): State<AppState>) -> Response {
     let mut resp = app.ca.ca_pem().to_owned().into_response();
     resp.headers_mut()
@@ -255,87 +148,4 @@ pub async fn crl_pem(State(app): State<AppState>) -> ApiResult<Response> {
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/x-pem-file"));
     Ok(resp)
-}
-
-#[derive(Deserialize)]
-pub struct DevicePatch {
-    groups: Vec<String>,
-    #[serde(default)]
-    confirm_lockout: bool,
-}
-
-pub async fn patch_device(
-    State(app): State<AppState>,
-    _: Admin,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    Json(body): Json<DevicePatch>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.set_device_groups(&caller, body.confirm_lockout, id, &body.groups).await?))
-}
-
-pub async fn groups(State(app): State<AppState>, _: Admin) -> impl IntoResponse {
-    Json(app.groups())
-}
-
-pub async fn apps(State(app): State<AppState>, _: Admin) -> impl IntoResponse {
-    Json(app.apps())
-}
-
-#[derive(Deserialize)]
-pub struct NewApp {
-    host: String,
-}
-
-pub async fn add_app(
-    State(app): State<AppState>,
-    _: Admin,
-    Json(body): Json<NewApp>,
-) -> ApiResult<impl IntoResponse> {
-    Ok((StatusCode::CREATED, Json(app.add_app(&body.host).await?)))
-}
-
-#[derive(Deserialize)]
-pub struct AppRuleBody {
-    #[serde(default)]
-    groups: Vec<String>,
-    #[serde(default)]
-    confirm_lockout: bool,
-}
-
-pub async fn set_app_rule(
-    State(app): State<AppState>,
-    _: Admin,
-    caller: Caller,
-    Path(host): Path<String>,
-    Json(body): Json<AppRuleBody>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.set_app_rule(&caller, body.confirm_lockout, &host, &body.groups).await?))
-}
-
-#[derive(Deserialize)]
-pub struct AppRulesBody {
-    hosts: Vec<String>,
-    #[serde(default)]
-    groups: Vec<String>,
-    #[serde(default)]
-    confirm_lockout: bool,
-}
-
-pub async fn set_app_rules(
-    State(app): State<AppState>,
-    _: Admin,
-    caller: Caller,
-    Json(body): Json<AppRulesBody>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.set_app_rules(&caller, body.confirm_lockout, &body.hosts, &body.groups).await?))
-}
-
-pub async fn remove_app(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(host): Path<String>,
-) -> ApiResult<StatusCode> {
-    app.remove_app(&host).await?;
-    Ok(StatusCode::NO_CONTENT)
 }

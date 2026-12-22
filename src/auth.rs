@@ -559,6 +559,11 @@ mod tests {
         store.update(&id, &with_counter(&fixture, 11)).await.unwrap();
         assert_eq!(stored(), 11);
 
+        assert_eq!(
+            app.session_cookie("token".into()).to_string(),
+            "tegata_session=token; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=43200"
+        );
+
         let again = store.add(&(), &fixture, "copy").await;
         assert!(matches!(again, Err(ApiError::Conflict(_))), "{again:?}");
         assert_eq!(app.db.read().passkeys.len(), 1);

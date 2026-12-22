@@ -1,0 +1,250 @@
+{
+ "devices": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "name": "laptop",
+   "owner": "alice",
+   "groups": [
+    "admin",
+    "everyone"
+   ],
+   "created_at": "2026-12-21T00:00:00Z",
+   "certs": [
+    {
+     "serial": "01:aa",
+     "fingerprint_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+     "not_before": "2026-12-21T00:00:00Z",
+     "not_after": "2027-12-21T00:00:00Z",
+     "enrollment_expires_at": "2026-12-21T00:00:00Z",
+     "enrolled_at": "2026-12-21T00:00:00Z",
+     "revoked_at": "2026-12-22T09:41:03.496957Z",
+     "ca_revoked_at": "2026-12-22T09:41:03.496957Z",
+     "superseded": true
+    },
+    {
+     "serial": "02:aa",
+     "fingerprint_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+     "not_before": "2026-12-21T00:00:00Z",
+     "not_after": "2027-12-21T00:00:00Z",
+     "enrollment_expires_at": "2026-12-22T09:41:03.496957Z",
+     "enrolled_at": "2026-12-22T09:41:03.496957Z",
+     "revoked_at": null,
+     "ca_revoked_at": null,
+     "superseded": false
+    }
+   ],
+   "last_seen": {
+    "at": "2026-12-22T09:41:03.496957Z",
+    "ip": "203.0.113.7",
+    "user_agent": "Mozilla/5.0"
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000002",
+   "name": "phone",
+   "owner": "",
+   "groups": [],
+   "created_at": "2026-12-22T09:41:03.496957Z",
+   "certs": [
+    {
+     "serial": "03:aa",
+     "fingerprint_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+     "not_before": "2026-12-21T00:00:00Z",
+     "not_after": "2027-12-21T00:00:00Z",
+     "enrollment_expires_at": "2026-12-22T09:41:03.496957Z",
+     "enrolled_at": null,
+     "revoked_at": null,
+     "ca_revoked_at": null,
+     "superseded": false
+    }
+   ],
+   "last_seen": null
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000003",
+   "name": "tablet",
+   "owner": "",
+   "groups": [
+    "family"
+   ],
+   "created_at": "2026-12-22T09:41:03.496957Z",
+   "certs": [
+    {
+     "serial": "04:aa",
+     "fingerprint_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+     "not_before": "2026-12-21T00:00:00Z",
+     "not_after": "2027-12-21T00:00:00Z",
+     "enrollment_expires_at": null,
+     "enrolled_at": "2026-12-22T09:41:03.496957Z",
+     "revoked_at": "2026-12-22T09:41:03.496957Z",
+     "ca_revoked_at": null,
+     "superseded": false
+    }
+   ],
+   "last_seen": {
+    "at": "2026-12-22T09:41:03.496957Z",
+    "ip": null,
+    "user_agent": null
+   }
+  }
+ ],
+ "passkeys": [
+  {
+   "id": "00000000-0000-4000-8000-000000000004",
+   "name": "Laptop",
+   "created_at": "2026-12-21T00:00:00Z",
+   "last_used_at": "2026-12-22T09:41:03.496957Z",
+   "added_by": null,
+   "passkey": {
+    "cred": {
+     "cred_id": "uZcVDBVS68E_MtAgeQpElJxldF_6cY9sSvbWqx_qRh8wiu42lyRBRmh5yFeD_r9k130dMbFHBHI9RTFgdJQIzQ",
+     "cred": {
+      "type_": "ES256",
+      "key": {
+       "EC_EC2": {
+        "curve": "SECP256R1",
+        "x": "wn5_bfwXgxX8Bt9jLP6MG-YRXgWFHGgpkEWrlaEayPM",
+        "y": "j3u3nBiyFfh1n6JFqzS8_Bo7Bi9nXBM6dWf5ANsIX8Q"
+       }
+      }
+     },
+     "counter": 2,
+     "user_verified": false,
+     "backup_eligible": false,
+     "backup_state": false,
+     "registration_policy": "preferred",
+     "extensions": {
+      "cred_protect": "NotRequested",
+      "hmac_create_secret": "NotRequested",
+      "appid": "NotRequested",
+      "cred_props": "NotRequested"
+     },
+     "attestation": {
+      "data": {
+       "Basic": [
+        "MIICvTCCAaWgAwIBAgIEK_F8eDANBgkqhkiG9w0BAQsFADAuMSwwKgYDVQQDEyNZdWJpY28gVTJGIFJvb3QgQ0EgU2VyaWFsIDQ1NzIwMDYzMTAgFw0xNDA4MDEwMDAwMDBaGA8yMDUwMDkwNDAwMDAwMFowbjELMAkGA1UEBhMCU0UxEjAQBgNVBAoMCVl1YmljbyBBQjEiMCAGA1UECwwZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEnMCUGA1UEAwweWXViaWNvIFUyRiBFRSBTZXJpYWwgNzM3MjQ2MzI4MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdMLHhCPIcS6bSPJZWGb8cECuTN8H13fVha8Ek5nt-pI8vrSflxb59Vp4bDQlH8jzXj3oW1ZwUDjHC6EnGWB5i6NsMGowIgYJKwYBBAGCxAoCBBUxLjMuNi4xLjQuMS40MTQ4Mi4xLjcwEwYLKwYBBAGC5RwCAQEEBAMCAiQwIQYLKwYBBAGC5RwBAQQEEgQQxe9V_62aS5-1gK3rr-Am0DAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBCwUAA4IBAQCLbpN2nXhNbunZANJxAn_Cd-S4JuZsObnUiLnLLS0FPWa01TY8F7oJ8bE-aFa4kTe6NQQfi8-yiZrQ8N-JL4f7gNdQPSrH-r3iFd4SvroDe1jaJO4J9LeiFjmRdcVa-5cqNF4G1fPCofvw9W4lKnObuPakr0x_icdVq1MXhYdUtQk6Zr5mBnc4FhN9qi7DXqLHD5G7ZFUmGwfIcD2-0m1f1mwQS8yRD5-_aDCf3vutwddoi3crtivzyromwbKklR4qHunJ75LGZLZA8pJ_mXnUQ6TTsgRqPvPXgQPbSyGMf2z_DIPbQqCD_Bmc4dj9o6LozheBdDtcZCAjSPTAd_ui"
+       ]
+      },
+      "metadata": "None"
+     },
+     "attestation_format": "packed",
+     "transports": null
+    }
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "name": "Phone",
+   "created_at": "2026-12-22T09:41:03.496957Z",
+   "last_used_at": null,
+   "added_by": "00000000-0000-4000-8000-000000000004",
+   "passkey": {
+    "cred": {
+     "cred_id": "uZcVDBVS68E_MtAgeQpElJxldF_6cY9sSvbWqx_qRh8wiu42lyRBRmh5yFeD_r9k130dMbFHBHI9RTFgdJQIzQ",
+     "cred": {
+      "type_": "ES256",
+      "key": {
+       "EC_EC2": {
+        "curve": "SECP256R1",
+        "x": "wn5_bfwXgxX8Bt9jLP6MG-YRXgWFHGgpkEWrlaEayPM",
+        "y": "j3u3nBiyFfh1n6JFqzS8_Bo7Bi9nXBM6dWf5ANsIX8Q"
+       }
+      }
+     },
+     "counter": 2,
+     "user_verified": false,
+     "backup_eligible": false,
+     "backup_state": false,
+     "registration_policy": "preferred",
+     "extensions": {
+      "cred_protect": "NotRequested",
+      "hmac_create_secret": "NotRequested",
+      "appid": "NotRequested",
+      "cred_props": "NotRequested"
+     },
+     "attestation": {
+      "data": {
+       "Basic": [
+        "MIICvTCCAaWgAwIBAgIEK_F8eDANBgkqhkiG9w0BAQsFADAuMSwwKgYDVQQDEyNZdWJpY28gVTJGIFJvb3QgQ0EgU2VyaWFsIDQ1NzIwMDYzMTAgFw0xNDA4MDEwMDAwMDBaGA8yMDUwMDkwNDAwMDAwMFowbjELMAkGA1UEBhMCU0UxEjAQBgNVBAoMCVl1YmljbyBBQjEiMCAGA1UECwwZQXV0aGVudGljYXRvciBBdHRlc3RhdGlvbjEnMCUGA1UEAwweWXViaWNvIFUyRiBFRSBTZXJpYWwgNzM3MjQ2MzI4MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdMLHhCPIcS6bSPJZWGb8cECuTN8H13fVha8Ek5nt-pI8vrSflxb59Vp4bDQlH8jzXj3oW1ZwUDjHC6EnGWB5i6NsMGowIgYJKwYBBAGCxAoCBBUxLjMuNi4xLjQuMS40MTQ4Mi4xLjcwEwYLKwYBBAGC5RwCAQEEBAMCAiQwIQYLKwYBBAGC5RwBAQQEEgQQxe9V_62aS5-1gK3rr-Am0DAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBCwUAA4IBAQCLbpN2nXhNbunZANJxAn_Cd-S4JuZsObnUiLnLLS0FPWa01TY8F7oJ8bE-aFa4kTe6NQQfi8-yiZrQ8N-JL4f7gNdQPSrH-r3iFd4SvroDe1jaJO4J9LeiFjmRdcVa-5cqNF4G1fPCofvw9W4lKnObuPakr0x_icdVq1MXhYdUtQk6Zr5mBnc4FhN9qi7DXqLHD5G7ZFUmGwfIcD2-0m1f1mwQS8yRD5-_aDCf3vutwddoi3crtivzyromwbKklR4qHunJ75LGZLZA8pJ_mXnUQ6TTsgRqPvPXgQPbSyGMf2z_DIPbQqCD_Bmc4dj9o6LozheBdDtcZCAjSPTAd_ui"
+       ]
+      },
+      "metadata": "None"
+     },
+     "attestation_format": "packed",
+     "transports": null
+    }
+   }
+  }
+ ],
+ "apps": [
+  {
+   "host": "tegata.example.com",
+   "restricted": true,
+   "groups": [
+    "everyone"
+   ],
+   "first_seen": "2026-12-21T00:00:00Z",
+   "last_seen": "2026-12-22T09:41:03.496957Z"
+  },
+  {
+   "host": "nas.example.com",
+   "restricted": true,
+   "groups": [],
+   "first_seen": null,
+   "last_seen": null
+  }
+ ],
+ "sessions": [
+  {
+   "token_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expires_at": "2026-12-22T09:41:03.496957Z",
+   "passkey_id": "00000000-0000-4000-8000-000000000004",
+   "authenticated_at": "2026-12-21T00:00:00Z"
+  },
+  {
+   "token_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "expires_at": "2026-12-22T09:41:03.496957Z",
+   "passkey_id": null,
+   "authenticated_at": null
+  }
+ ],
+ "enrollments": [
+  {
+   "token_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "device_id": "00000000-0000-4000-8000-000000000002",
+   "device_name": "phone",
+   "serial": "03:aa",
+   "p12_base64": "cDEy",
+   "mobileconfig": "<plist/>",
+   "expires_at": "2026-12-22T09:41:03.496957Z"
+  }
+ ],
+ "retired": [
+  {
+   "fingerprint_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+   "serial": "05:aa",
+   "device_name": "old",
+   "not_after": "2026-12-22T09:41:03.496957Z"
+  }
+ ],
+ "ceremonies": [
+  {
+   "key": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "started_at": "2026-12-22T09:41:03.496957Z",
+   "network": "203.0.113.7",
+   "ceremony": {
+    "any": [
+     "thing",
+     1
+    ]
+   }
+  },
+  {
+   "key": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "started_at": "2026-12-22T09:41:03.496957Z",
+   "network": null,
+   "ceremony": {}
+  }
+ ],
+ "default_deny": true
+}

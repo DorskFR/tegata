@@ -822,6 +822,48 @@ async fn enrollment_links_are_limited_per_address_and_nothing_else_is() {
     assert_eq!(get(flooder, &p12).await.0, StatusCode::OK, "the refused link is still good");
 }
 
+#[tokio::test(start_paused = true)]
+async fn wrong_methods_on_enrollment_links_do_not_use_up_the_limit() {
+    let h = harness_on(tegata::clock::FakeClock::starting_now()).await;
+    let links = ["/enroll/nope/profile.mobileconfig", "/enroll/nope/device.p12"];
+    for i in 0..61 {
+        let (status, _, _) = h.browser("203.0.113.9", "", "POST", links[i % 2], None).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{i}");
+    }
+    for uri in links {
+        let (status, _, _) = h.browser("203.0.113.9", "", "GET", uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn device_app_and_group_routes_need_a_session() {
+    let h = harness().await;
+    let id = uuid::Uuid::new_v4();
+    let groups = json!({ "groups": [] });
+    let routes = [
+        ("GET", "/api/devices".to_owned(), None),
+        ("POST", "/api/devices".to_owned(), Some(json!({ "name": "Phone" }))),
+        ("DELETE", format!("/api/devices/{id}"), None),
+        ("PATCH", format!("/api/devices/{id}"), Some(groups.clone())),
+        ("POST", format!("/api/devices/{id}/rotate"), Some(json!({}))),
+        ("POST", format!("/api/devices/{id}/enrollment"), None),
+        ("POST", format!("/api/devices/{id}/revoke"), None),
+        ("GET", "/api/groups".to_owned(), None),
+        ("GET", "/api/apps".to_owned(), None),
+        ("POST", "/api/apps".to_owned(), Some(json!({ "host": "app.test" }))),
+        ("PUT", "/api/apps".to_owned(), Some(json!({ "hosts": ["app.test"], "groups": [] }))),
+        ("PUT", "/api/apps/app.test".to_owned(), Some(groups)),
+        ("DELETE", "/api/apps/app.test".to_owned(), None),
+    ];
+    for (method, uri, body) in routes {
+        let (signed_out, _, _) = h.call(method, &uri, body.clone(), false).await;
+        assert_eq!(signed_out, StatusCode::UNAUTHORIZED, "{method} {uri}");
+        let (signed_in, _, _) = h.call(method, &uri, body, true).await;
+        assert_ne!(signed_in, StatusCode::UNAUTHORIZED, "{method} {uri}");
+    }
+}
+
 #[tokio::test]
 async fn a_body_over_64_kib_is_refused() {
     let h = harness().await;
@@ -1066,6 +1108,42 @@ async fn with_passkey(h: &Harness, key: &tegata::model::PasskeyRecord) {
         })
         .await
         .unwrap();
+}
+
+/// During a rollout old and new replicas share one document: a field one of them does not know
+/// is lost at its next write.
+#[test]
+fn the_stored_state_of_0_13_4_is_read_and_written_back_unchanged() {
+    let written: Value = serde_json::from_str(include_str!("fixtures/state-0.13.4.json")).unwrap();
+    let state: tegata::model::State = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), written);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_cookies_keep_their_names_and_attributes() {
+    let h = harness().await;
+    with_passkey(&h, &passkey("key")).await;
+    let cookies = |headers: &header::HeaderMap| -> Vec<String> {
+        let all = headers.get_all(header::SET_COOKIE).iter();
+        all.map(|v| v.to_str().unwrap().split("; ").collect::<Vec<_>>())
+            .map(|mut parts| {
+                parts[1..].sort_unstable();
+                parts.retain(|p| !p.starts_with("Expires="));
+                parts.join("; ")
+            })
+            .collect()
+    };
+    let (_, _, started) = h.browser("203.0.113.1", "", "POST", "/api/auth/login/start", None).await;
+    let id = challenge_cookie(&started);
+    assert_eq!(
+        cookies(&started),
+        [format!("{id}; HttpOnly; Max-Age=300; Path=/; SameSite=Strict; Secure")]
+    );
+
+    let (status, _, ended) =
+        h.browser("203.0.113.1", &h.cookie, "POST", "/api/auth/logout", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(cookies(&ended), ["tegata_session=; Max-Age=0; Path=/"]);
 }
 
 #[tokio::test(start_paused = true)]
