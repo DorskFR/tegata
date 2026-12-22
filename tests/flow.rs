@@ -1068,6 +1068,42 @@ async fn with_passkey(h: &Harness, key: &tegata::model::PasskeyRecord) {
         .unwrap();
 }
 
+/// During a rollout old and new replicas share one document: a field one of them does not know
+/// is lost at its next write.
+#[test]
+fn the_stored_state_of_0_13_4_is_read_and_written_back_unchanged() {
+    let written: Value = serde_json::from_str(include_str!("fixtures/state-0.13.4.json")).unwrap();
+    let state: tegata::model::State = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), written);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_cookies_keep_their_names_and_attributes() {
+    let h = harness().await;
+    with_passkey(&h, &passkey("key")).await;
+    let cookies = |headers: &header::HeaderMap| -> Vec<String> {
+        let all = headers.get_all(header::SET_COOKIE).iter();
+        all.map(|v| v.to_str().unwrap().split("; ").collect::<Vec<_>>())
+            .map(|mut parts| {
+                parts[1..].sort_unstable();
+                parts.retain(|p| !p.starts_with("Expires="));
+                parts.join("; ")
+            })
+            .collect()
+    };
+    let (_, _, started) = h.browser("203.0.113.1", "", "POST", "/api/auth/login/start", None).await;
+    let id = challenge_cookie(&started);
+    assert_eq!(
+        cookies(&started),
+        [format!("{id}; HttpOnly; Max-Age=300; Path=/; SameSite=Strict; Secure")]
+    );
+
+    let (status, _, ended) =
+        h.browser("203.0.113.1", &h.cookie, "POST", "/api/auth/logout", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(cookies(&ended), ["tegata_session=; Max-Age=0; Path=/"]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn stored_passkeys_keep_signing_in_through_kagi() {
     let h = harness().await;
