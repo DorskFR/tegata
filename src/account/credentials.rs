@@ -10,7 +10,7 @@ use crate::error::{ApiError, ApiResult};
 /// The admin's passkeys in the shared state, as kagi sees them.
 pub struct Passkeys<'a> {
     pub app: &'a App,
-    /// Whose passkeys may be added to; nothing can be added without one.
+    /// Whoever adds or removes a passkey; neither works without one.
     pub session: Option<&'a SessionRecord>,
 }
 
@@ -60,7 +60,8 @@ impl CredentialStore for Passkeys<'_> {
     }
 
     async fn remove(&self, (): &(), id: &Uuid, keep_last: bool) -> ApiResult<Removal> {
-        resource::remove_passkey(&self.app.db, *id, keep_last).await
+        let session = self.session.ok_or(ApiError::Unauthorized)?;
+        resource::remove_passkey(&self.app.db, &self.app.clock, *id, keep_last, session).await
     }
 }
 

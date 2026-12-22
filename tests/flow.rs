@@ -1652,10 +1652,11 @@ enum Deleted {
     BeforeTheWrite,
     AfterTheWrite,
     BeforeASecondIsAdded,
+    SessionsBeforeARemoval,
 }
 
 /// Another replica deletes the passkeys around the write that notes the first use of one, or
-/// just before the write that adds a second.
+/// just before the write that adds a second; or it ends all sessions before one is removed.
 #[derive(Default)]
 struct RacingStore {
     inner: tegata::store::MemoryStore,
@@ -1688,9 +1689,15 @@ impl tegata::store::Store for RacingStore {
         let race = self.race.lock().unwrap().take_if(|race| match race {
             Deleted::BeforeTheWrite | Deleted::AfterTheWrite => used,
             Deleted::BeforeASecondIsAdded => second,
+            Deleted::SessionsBeforeARemoval => state.passkeys.len() == 1,
         });
         if matches!(race, Some(Deleted::BeforeTheWrite | Deleted::BeforeASecondIsAdded)) {
             self.delete_passkeys().await;
+        }
+        if matches!(race, Some(Deleted::SessionsBeforeARemoval)) {
+            let (mut state, version) = self.inner.load().await?;
+            state.sessions.clear();
+            self.inner.save(&state, version).await?;
         }
         let saved = self.inner.save(state, version).await;
         if matches!(race, Some(Deleted::AfterTheWrite)) {
@@ -1779,5 +1786,30 @@ async fn a_session_counts_only_while_its_passkey_is_stored() {
         let cookie = format!("tegata_session={token}");
         let (status, _, _) = h.browser("203.0.113.1", &cookie, "GET", "/api/devices", None).await;
         assert_eq!(status, expected, "{token}");
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_is_removed_through_another_replica_only_by_a_live_session() {
+    for race in [None, Some(Deleted::SessionsBeforeARemoval)] {
+        let racing = Arc::new(RacingStore::default());
+        let store: Arc<dyn tegata::store::Store> = racing.clone();
+        let (a, b) = (replica(&store).await, replica(&store).await);
+        let setup = start_setup(&a, &mut SoftKey::new(1)).await;
+        let session = cookie_of(&finish_setup(&a, setup).await.2, "tegata_session");
+        let other = passkey("other");
+        with_passkey(&a, &other).await;
+        b.app.db.refresh().await.unwrap();
+
+        *racing.race.lock().unwrap() = race;
+        let uri = format!("/api/passkeys/{}", other.id);
+        let (status, body, _) = b.browser("203.0.113.1", &session, "DELETE", &uri, None).await;
+        assert!(racing.race.lock().unwrap().is_none(), "the race never happened");
+        let kept = store.load().await.unwrap().0.passkeys.len();
+        let expected = match race {
+            None => (StatusCode::NO_CONTENT, 1),
+            Some(_) => (StatusCode::UNAUTHORIZED, 2),
+        };
+        assert_eq!((status, kept), expected, "{race:?}: {body}");
     }
 }

@@ -67,9 +67,18 @@ pub async fn update_passkey(db: &Db, id: Uuid, passkey: &Passkey) -> ApiResult<(
     .await
 }
 
-/// Ends the sessions the passkey opened, too.
-pub async fn remove_passkey(db: &Db, id: Uuid, keep_last: bool) -> ApiResult<Removal> {
+/// Ends the sessions the passkey opened, too. Refused once `session` has ended.
+pub async fn remove_passkey(
+    db: &Db,
+    clock: &SharedClock,
+    id: Uuid,
+    keep_last: bool,
+    session: &SessionRecord,
+) -> ApiResult<Removal> {
     db.update(|s| {
+        if !is_live(s, &session.token_hash, clock.now()) {
+            return Err(ApiError::Unauthorized);
+        }
         if !s.passkeys.iter().any(|p| p.id == id) {
             return Ok(Removal::NotFound);
         }

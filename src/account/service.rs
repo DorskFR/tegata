@@ -313,7 +313,7 @@ impl App {
         let removed = self
             .auth
             .kagi
-            .remove(&self.passkeys(None), &(), &id, PasskeyRole::Only, false)
+            .remove(&self.passkeys(Some(&session)), &(), &id, PasskeyRole::Only, false)
             .await
             .map_err(refused)?;
         tracing::warn!(passkey = %removed.passkey, by = ?session.passkey_id, "passkey removed");
