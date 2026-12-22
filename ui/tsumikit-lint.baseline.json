@@ -8,24 +8,17 @@
 		"src/lib/components/EnrollmentPanel.svelte": {
 			"no-deprecated-token": 1,
 			"no-raw-color": 1,
-			"no-raw-font": 1,
-			"no-unknown-token": 3
-		},
-		"src/lib/components/Qr.svelte": {
-			"no-unknown-token": 1
+			"no-raw-font": 1
 		},
 		"src/routes/(app)/+page.svelte": {
-			"no-unknown-token": 1,
 			"spacing-scale": 2
 		},
 		"src/routes/(app)/apps/+page.svelte": {
-			"no-unknown-token": 1,
 			"one-primary": 1,
 			"spacing-scale": 1
 		},
 		"src/routes/+layout.svelte": {
 			"breakpoints": 1,
-			"no-unknown-token": 1,
 			"spacing-scale": 1
 		},
 		"src/routes/enroll/[token]/+page.svelte": {
