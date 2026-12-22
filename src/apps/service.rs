@@ -1,12 +1,10 @@
-use uuid::Uuid;
-
 use super::{
     AppRule, AppView, Caller, CallerDevice, EVERYONE, caller_device, clean_groups, normalize_host,
     resource,
 };
 use crate::app::App;
 use crate::error::{ApiError, ApiResult};
-use crate::model::{DeviceView, State};
+use crate::model::State;
 
 impl App {
     pub fn own_host(&self) -> Option<String> {
@@ -153,24 +151,5 @@ impl App {
             )));
         }
         resource::remove(&self.db, &host).await
-    }
-
-    pub async fn set_device_groups(
-        &self,
-        caller: &Caller,
-        confirmed: bool,
-        id: Uuid,
-        groups: &[String],
-    ) -> ApiResult<DeviceView> {
-        let groups = clean_groups(groups)?;
-        self.db
-            .update(|s| {
-                self.guarded(s, caller, confirmed, |s| {
-                    let d = s.devices.iter_mut().find(|d| d.id == id).ok_or(ApiError::NotFound)?;
-                    d.groups.clone_from(&groups);
-                    Ok(self.view(d))
-                })
-            })
-            .await
     }
 }

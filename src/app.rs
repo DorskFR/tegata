@@ -1,22 +1,18 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use serde::Serialize;
 use time::{Duration, OffsetDateTime};
 use tokio::sync::Mutex;
 use url::Url;
-use uuid::Uuid;
 
-use crate::apps::{AppRule, clean_groups, normalize_host};
+use crate::apps::{AppRule, normalize_host};
 use crate::auth::Auth;
 use crate::ca::Ca;
 use crate::clock::SharedClock;
 use crate::db::Db;
-use crate::enroll::{Enrollment, EnrollmentRecord};
-use crate::error::{ApiError, ApiResult};
+use crate::devices::{CertState, Seen};
 use crate::identities::Identities;
 use crate::kube::ConfigMapWriter;
-use crate::model::{CertRecord, CertState, Device, DeviceView, RetiredCert, Seen, State};
 use crate::util::Attempts;
 
 pub struct Settings {
@@ -73,12 +69,6 @@ const MAX_TRACKED_HOSTS: usize = 1000;
 
 pub type AppState = Arc<App>;
 
-#[derive(Serialize)]
-pub struct Created {
-    pub device: DeviceView,
-    pub enrollment: Enrollment,
-}
-
 pub enum AuthzDecision {
     Allow { device: String },
     AllowUnknown,
@@ -90,22 +80,6 @@ pub enum DenyReason {
     NotAllowed { device: String, host: String },
     NoLongerValid { device: String },
     Unknown,
-}
-
-fn clean_label(raw: &str, what: &str, required: bool) -> ApiResult<String> {
-    let value = raw.trim();
-    if required && value.is_empty() {
-        return Err(ApiError::bad_request(format!("{what} is required")));
-    }
-    if value.chars().count() > 64 {
-        return Err(ApiError::bad_request(format!("{what} is longer than 64 characters")));
-    }
-    if value.chars().any(|c| c.is_control() || r#"/\,=+"<>;#"#.contains(c)) {
-        return Err(ApiError::bad_request(format!(
-            "{what} contains a character that is not allowed"
-        )));
-    }
-    Ok(value.to_owned())
 }
 
 impl App {
@@ -131,260 +105,6 @@ impl App {
             hosts_seen: Mutex::new(HashMap::new()),
             publish_lock: Mutex::new(()),
         }
-    }
-
-    pub fn expiring(&self) -> Duration {
-        Duration::days(i64::from(self.settings.expiring_days))
-    }
-
-    pub fn view(&self, device: &Device) -> DeviceView {
-        let t = self.clock.now();
-        let view = DeviceView::new(device, t, self.expiring());
-        match self.settings.stale_days {
-            0 => view,
-            days => view.with_staleness(device, t, Duration::days(i64::from(days))),
-        }
-    }
-
-    pub fn devices(&self) -> Vec<DeviceView> {
-        let mut devices: Vec<_> = self.db.read().devices.iter().map(|d| self.view(d)).collect();
-        devices.sort_by_key(|d| d.name.to_lowercase());
-        devices
-    }
-
-    fn validity(&self, days: Option<u32>) -> ApiResult<Duration> {
-        let days = days.unwrap_or(self.settings.default_validity_days);
-        if days == 0 || days > self.settings.max_validity_days {
-            return Err(ApiError::bad_request(format!(
-                "validity must be between 1 and {} days",
-                self.settings.max_validity_days
-            )));
-        }
-        Ok(Duration::days(i64::from(days)))
-    }
-
-    pub async fn create_device(
-        &self,
-        name: &str,
-        owner: &str,
-        groups: &[String],
-        validity_days: Option<u32>,
-    ) -> ApiResult<Created> {
-        let name = clean_label(name, "name", true)?;
-        let owner = clean_label(owner, "owner", false)?;
-        let groups = clean_groups(groups)?;
-        let validity = self.validity(validity_days)?;
-        let taken = |s: &State| s.devices.iter().any(|d| d.name.eq_ignore_ascii_case(&name));
-        if taken(self.db.read().as_ref()) {
-            return Err(ApiError::Conflict(format!("a device named {name} already exists")));
-        }
-        let id = Uuid::new_v4();
-        let (record, link, enrollment) = self.issue_pending(id, &name, validity).await?;
-        let serial = record.serial.clone();
-        let result = self
-            .db
-            .update(|s| {
-                s.prune(self.clock.now());
-                if taken(s) {
-                    return Err(ApiError::Conflict(format!(
-                        "a device named {name} already exists"
-                    )));
-                }
-                let device = Device {
-                    id,
-                    name: name.clone(),
-                    owner: owner.clone(),
-                    groups: groups.clone(),
-                    created_at: self.clock.now(),
-                    certs: vec![record.clone()],
-                    last_seen: None,
-                };
-                let view = self.view(&device);
-                s.devices.push(device);
-                s.enrollments.push(link.clone());
-                Ok(view)
-            })
-            .await;
-        match result {
-            Ok(device) => {
-                tracing::info!(device = %name, serial = %serial, "device created");
-                Ok(Created { device, enrollment })
-            }
-            Err(err) => {
-                self.ca.revoke(&serial).await?;
-                Err(err)
-            }
-        }
-    }
-
-    fn find(&self, id: Uuid) -> ApiResult<Device> {
-        self.db.read().devices.iter().find(|d| d.id == id).cloned().ok_or(ApiError::NotFound)
-    }
-
-    /// Issues a replacement; the current cert stays valid until the new one is downloaded.
-    pub async fn rotate(&self, id: Uuid, validity_days: Option<u32>) -> ApiResult<Created> {
-        let validity = self.validity(validity_days)?;
-        let device = self.find(id)?;
-        self.replace_pending(&device, validity).await
-    }
-
-    /// A fresh link for a device whose install has not happened yet.
-    pub async fn new_enrollment(&self, id: Uuid) -> ApiResult<Created> {
-        let device = self.find(id)?;
-        let pending = device
-            .pending_cert(self.clock.now())
-            .ok_or_else(|| ApiError::Conflict("nothing is waiting to be installed".into()))?;
-        let validity = pending.not_after - pending.not_before;
-        self.replace_pending(&device, validity).await
-    }
-
-    async fn replace_pending(&self, device: &Device, validity: Duration) -> ApiResult<Created> {
-        let (record, link, enrollment) =
-            self.issue_pending(device.id, &device.name, validity).await?;
-        let mut stale = Vec::new();
-        let view = self
-            .db
-            .update(|s| {
-                stale.clear();
-                s.prune(self.clock.now());
-                s.enrollments.retain(|e| e.device_id != device.id);
-                s.enrollments.push(link.clone());
-                let d =
-                    s.devices.iter_mut().find(|d| d.id == device.id).ok_or(ApiError::NotFound)?;
-                let t = self.clock.now();
-                for cert in d.certs.iter_mut().filter(|c| c.state(t) == CertState::Pending) {
-                    cert.revoked_at = Some(t);
-                    stale.push(cert.serial.clone());
-                }
-                d.certs.push(record.clone());
-                Ok::<_, ApiError>(self.view(d))
-            })
-            .await?;
-        self.revoke_serials(&stale).await;
-        Ok(Created { device: view, enrollment })
-    }
-
-    pub async fn revoke_device(&self, id: Uuid) -> ApiResult<DeviceView> {
-        let mut serials = Vec::new();
-        let view = self
-            .db
-            .update(|s| {
-                serials.clear();
-                s.enrollments.retain(|e| e.device_id != id);
-                let d = s.devices.iter_mut().find(|d| d.id == id).ok_or(ApiError::NotFound)?;
-                let t = self.clock.now();
-                for cert in d.certs.iter_mut().filter(|c| c.is_live(t)) {
-                    cert.revoked_at = Some(t);
-                    serials.push(cert.serial.clone());
-                }
-                Ok::<_, ApiError>(self.view(d))
-            })
-            .await?;
-        tracing::info!(device = %view.name, ?serials, "device revoked");
-        self.revoke_serials(&serials).await;
-        Ok(self.find(id).map_or(view, |d| self.view(&d)))
-    }
-
-    pub async fn delete_device(&self, id: Uuid) -> ApiResult<()> {
-        self.db
-            .update(|s| {
-                let d = s.devices.iter().find(|d| d.id == id).ok_or(ApiError::NotFound)?;
-                let t = self.clock.now();
-                if d.has_live_cert(t) {
-                    return Err(ApiError::Conflict("revoke the device before deleting it".into()));
-                }
-                if d.certs.iter().any(|c| c.awaits_ca_revoke(t)) {
-                    return Err(ApiError::Conflict(
-                        "the CA has not confirmed the revocation yet, so the certificate is not \
-                         on the CRL; tegata retries every minute, delete the device after that"
-                            .into(),
-                    ));
-                }
-                let retired: Vec<RetiredCert> = d
-                    .certs
-                    .iter()
-                    .filter(|c| c.not_after > t)
-                    .map(|c| RetiredCert {
-                        fingerprint_sha256: c.fingerprint_sha256.clone(),
-                        serial: c.serial.clone(),
-                        device_name: d.name.clone(),
-                        not_after: c.not_after,
-                    })
-                    .collect();
-                s.retired.extend(retired);
-                s.devices.retain(|d| d.id != id);
-                Ok(())
-            })
-            .await
-    }
-
-    /// Revokes each serial at the CA and records which ones it confirmed; the sweep
-    /// retries the rest, so callers never fail on it.
-    pub(crate) async fn revoke_serials(&self, serials: &[String]) {
-        let mut confirmed = Vec::new();
-        for serial in serials {
-            match self.ca.revoke(serial).await {
-                Ok(()) => confirmed.push(serial.clone()),
-                Err(err) => {
-                    tracing::error!(%serial, error = ?err, "revoking at the CA failed, the sweep retries it");
-                }
-            }
-        }
-        if confirmed.is_empty() {
-            return;
-        }
-        let t = self.clock.now();
-        let recorded = self
-            .db
-            .update(|s| {
-                for cert in s.devices.iter_mut().flat_map(|d| d.certs.iter_mut()) {
-                    if confirmed.contains(&cert.serial) {
-                        cert.ca_revoked_at.get_or_insert(t);
-                    }
-                }
-                Ok::<_, anyhow::Error>(())
-            })
-            .await;
-        if let Err(err) = recorded {
-            tracing::error!(error = ?err, "recording CA revocations failed, the sweep retries them");
-        }
-        if let Err(err) = self.publish_trust().await {
-            tracing::error!(error = ?err, "publishing the CRL after a revocation failed");
-        }
-    }
-
-    /// Revokes certs whose install link expired or was lost in a restart, and retries
-    /// revocations the CA has not confirmed.
-    pub async fn sweep(&self) -> anyhow::Result<()> {
-        let t = self.clock.now();
-        let mut orphans = Vec::new();
-        let mut unconfirmed = Vec::new();
-        self.db
-            .update(|s| {
-                orphans.clear();
-                unconfirmed.clear();
-                s.prune(t);
-                let live: Vec<String> = s.enrollments.iter().map(|e| e.serial.clone()).collect();
-                for cert in s.devices.iter_mut().flat_map(|d| d.certs.iter_mut()) {
-                    if cert.state(t) == CertState::Pending && !live.contains(&cert.serial) {
-                        cert.revoked_at = Some(t);
-                        orphans.push(cert.serial.clone());
-                    } else if cert.awaits_ca_revoke(t) {
-                        unconfirmed.push(cert.serial.clone());
-                    }
-                }
-                Ok::<_, anyhow::Error>(())
-            })
-            .await?;
-        if !orphans.is_empty() {
-            tracing::info!(?orphans, "revoked certificates that were never installed");
-        }
-        if !unconfirmed.is_empty() {
-            tracing::warn!(?unconfirmed, "retrying revocations the CA has not confirmed");
-        }
-        orphans.append(&mut unconfirmed);
-        self.revoke_serials(&orphans).await;
-        self.flush_seen().await
     }
 
     pub async fn trust_bundle(&self) -> anyhow::Result<BTreeMap<String, String>> {

@@ -136,70 +136,6 @@ pub async fn delete_passkey(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn devices(State(app): State<AppState>, _: Admin) -> impl IntoResponse {
-    Json(app.devices())
-}
-
-#[derive(Deserialize)]
-pub struct NewDevice {
-    name: String,
-    #[serde(default)]
-    owner: String,
-    #[serde(default)]
-    groups: Vec<String>,
-    validity_days: Option<u32>,
-}
-
-pub async fn create_device(
-    State(app): State<AppState>,
-    _: Admin,
-    Json(body): Json<NewDevice>,
-) -> ApiResult<impl IntoResponse> {
-    let created =
-        app.create_device(&body.name, &body.owner, &body.groups, body.validity_days).await?;
-    Ok((StatusCode::CREATED, Json(created)))
-}
-
-#[derive(Deserialize, Default)]
-pub struct Rotate {
-    validity_days: Option<u32>,
-}
-
-pub async fn rotate(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-    body: Option<Json<Rotate>>,
-) -> ApiResult<impl IntoResponse> {
-    let body = body.map(|b| b.0).unwrap_or_default();
-    Ok(Json(app.rotate(id, body.validity_days).await?))
-}
-
-pub async fn new_enrollment(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.new_enrollment(id).await?))
-}
-
-pub async fn revoke(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.revoke_device(id).await?))
-}
-
-pub async fn delete_device(
-    State(app): State<AppState>,
-    _: Admin,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
-    app.delete_device(id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 pub async fn ca_pem(State(app): State<AppState>) -> Response {
     let mut resp = app.ca.ca_pem().to_owned().into_response();
     resp.headers_mut()
@@ -212,21 +148,4 @@ pub async fn crl_pem(State(app): State<AppState>) -> ApiResult<Response> {
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/x-pem-file"));
     Ok(resp)
-}
-
-#[derive(Deserialize)]
-pub struct DevicePatch {
-    groups: Vec<String>,
-    #[serde(default)]
-    confirm_lockout: bool,
-}
-
-pub async fn patch_device(
-    State(app): State<AppState>,
-    _: Admin,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    Json(body): Json<DevicePatch>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.set_device_groups(&caller, body.confirm_lockout, id, &body.groups).await?))
 }

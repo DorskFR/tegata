@@ -3,8 +3,8 @@ use uuid::Uuid;
 
 use super::{Download, Enrollment, EnrollmentRecord, bundle, resource};
 use crate::app::App;
+use crate::devices::CertRecord;
 use crate::error::{ApiError, ApiResult};
-use crate::model::CertRecord;
 use crate::util::{password, random_token};
 
 impl App {

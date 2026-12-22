@@ -5,8 +5,9 @@ use time::OffsetDateTime;
 use super::EnrollmentRecord;
 use crate::clock::SharedClock;
 use crate::db::Db;
+use crate::devices::CertState;
 use crate::error::{ApiError, ApiResult};
-use crate::model::{CertState, State};
+use crate::model::State;
 use crate::util::sha256_hex;
 
 pub fn token_hash(token: &str) -> String {

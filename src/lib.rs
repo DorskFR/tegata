@@ -8,6 +8,7 @@ pub mod ceremonies;
 pub mod clock;
 pub mod config;
 pub mod db;
+pub mod devices;
 pub mod enroll;
 pub mod error;
 pub mod identities;
@@ -47,12 +48,8 @@ pub fn router(app: AppState) -> Router {
         .route("/auth/logout", post(api::logout))
         .route("/passkeys", get(api::passkeys))
         .route("/passkeys/{id}", delete(api::delete_passkey))
-        .route("/devices", get(api::devices).post(api::create_device))
-        .route("/devices/{id}", delete(api::delete_device).patch(api::patch_device))
+        .merge(devices::router::api())
         .merge(apps::router::api())
-        .route("/devices/{id}/rotate", post(api::rotate))
-        .route("/devices/{id}/enrollment", post(api::new_enrollment))
-        .route("/devices/{id}/revoke", post(api::revoke))
         .merge(enroll::router::api(&app))
         .route_layer(middleware::from_fn_with_state(app.clone(), same_origin));
     Router::new()

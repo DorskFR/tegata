@@ -3,7 +3,8 @@ use axum::http::request::Parts;
 use time::OffsetDateTime;
 
 use crate::authz::xfcc_hash;
-use crate::model::{CertState, State};
+use crate::devices::CertState;
+use crate::model::State;
 
 /// Fingerprint of the client certificate behind an admin request, from the gateway's
 /// `x-forwarded-client-cert`. `None` when tegata is reached without a gateway.
