@@ -20,9 +20,11 @@ pub fn api(app: &AppState) -> Router<AppState> {
 pub fn downloads(app: &AppState) -> Router<AppState> {
     let limited = middleware::from_fn_with_state(app.clone(), limit_enroll_lookups);
     Router::new()
-        .route("/enroll/{token}/profile.mobileconfig", get(download_profile))
-        .route("/enroll/{token}/device.p12", get(download_p12))
-        .route_layer(limited)
+        .route(
+            "/enroll/{token}/profile.mobileconfig",
+            get(download_profile).route_layer(limited.clone()),
+        )
+        .route("/enroll/{token}/device.p12", get(download_p12).route_layer(limited))
 }
 
 /// These routes look up a token for anyone, without a certificate.

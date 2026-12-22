@@ -822,6 +822,48 @@ async fn enrollment_links_are_limited_per_address_and_nothing_else_is() {
     assert_eq!(get(flooder, &p12).await.0, StatusCode::OK, "the refused link is still good");
 }
 
+#[tokio::test(start_paused = true)]
+async fn wrong_methods_on_enrollment_links_do_not_use_up_the_limit() {
+    let h = harness_on(tegata::clock::FakeClock::starting_now()).await;
+    let links = ["/enroll/nope/profile.mobileconfig", "/enroll/nope/device.p12"];
+    for i in 0..61 {
+        let (status, _, _) = h.browser("203.0.113.9", "", "POST", links[i % 2], None).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{i}");
+    }
+    for uri in links {
+        let (status, _, _) = h.browser("203.0.113.9", "", "GET", uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn device_app_and_group_routes_need_a_session() {
+    let h = harness().await;
+    let id = uuid::Uuid::new_v4();
+    let groups = json!({ "groups": [] });
+    let routes = [
+        ("GET", "/api/devices".to_owned(), None),
+        ("POST", "/api/devices".to_owned(), Some(json!({ "name": "Phone" }))),
+        ("DELETE", format!("/api/devices/{id}"), None),
+        ("PATCH", format!("/api/devices/{id}"), Some(groups.clone())),
+        ("POST", format!("/api/devices/{id}/rotate"), Some(json!({}))),
+        ("POST", format!("/api/devices/{id}/enrollment"), None),
+        ("POST", format!("/api/devices/{id}/revoke"), None),
+        ("GET", "/api/groups".to_owned(), None),
+        ("GET", "/api/apps".to_owned(), None),
+        ("POST", "/api/apps".to_owned(), Some(json!({ "host": "app.test" }))),
+        ("PUT", "/api/apps".to_owned(), Some(json!({ "hosts": ["app.test"], "groups": [] }))),
+        ("PUT", "/api/apps/app.test".to_owned(), Some(groups)),
+        ("DELETE", "/api/apps/app.test".to_owned(), None),
+    ];
+    for (method, uri, body) in routes {
+        let (signed_out, _, _) = h.call(method, &uri, body.clone(), false).await;
+        assert_eq!(signed_out, StatusCode::UNAUTHORIZED, "{method} {uri}");
+        let (signed_in, _, _) = h.call(method, &uri, body, true).await;
+        assert_ne!(signed_in, StatusCode::UNAUTHORIZED, "{method} {uri}");
+    }
+}
+
 #[tokio::test]
 async fn a_body_over_64_kib_is_refused() {
     let h = harness().await;
