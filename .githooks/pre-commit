@@ -15,4 +15,7 @@ if [ "${#ui[@]}" -gt 0 ]; then
 	if [ "${#lintable[@]}" -gt 0 ]; then
 		npx eslint "${lintable[@]}"
 	fi
+	if printf '%s\n' "${ui[@]}" | grep -qE '^src/.*\.(svelte|css)$|^tsumikit-lint\.|^package(-lock)?\.json$'; then
+		npm run --silent lint:design
+	fi
 fi
