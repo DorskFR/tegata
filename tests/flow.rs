@@ -788,6 +788,49 @@ impl tegata::store::Store for CountingStore {
 }
 
 #[tokio::test(start_paused = true)]
+async fn enrollment_links_are_limited_per_address_and_nothing_else_is() {
+    let clock = tegata::clock::FakeClock::starting_now();
+    let h = harness_on(clock.clone()).await;
+    let device = json!({ "name": "Phone", "owner": "alice", "groups": [], "validity_days": 30 });
+    let (_, created) = h.json("POST", "/api/devices", Some(device)).await;
+    let link = created["enrollment"]["url"].as_str().unwrap().strip_prefix(ORIGIN).unwrap();
+    let (flooder, other) = ("203.0.113.9", "198.51.100.7");
+    let get = async |address: &str, uri: &str| h.browser(address, "", "GET", uri, None).await;
+
+    let guesses =
+        ["/api/enroll/nope", "/enroll/nope/profile.mobileconfig", "/enroll/nope/device.p12"];
+    for i in 0..60 {
+        assert_eq!(get(flooder, guesses[i % 3]).await.0, StatusCode::NOT_FOUND, "{i}");
+    }
+    let p12 = format!("{link}/device.p12");
+    for uri in guesses.into_iter().chain([p12.as_str()]) {
+        let (status, _, headers) = get(flooder, uri).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{uri}");
+        assert_eq!(headers[header::RETRY_AFTER], "60");
+    }
+    let forged = format!("{other}, {flooder}");
+    assert_eq!(get(&forged, guesses[0]).await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(get(other, guesses[0]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get(other, &format!("/api{link}")).await.0, StatusCode::OK);
+
+    for _ in 0..200 {
+        assert_eq!(get(flooder, "/healthz").await.0, StatusCode::OK);
+        assert_eq!(h.authz("unknown").await, StatusCode::FORBIDDEN);
+    }
+
+    clock.advance(time::Duration::minutes(1));
+    assert_eq!(get(flooder, &p12).await.0, StatusCode::OK, "the refused link is still good");
+}
+
+#[tokio::test]
+async fn a_body_over_64_kib_is_refused() {
+    let h = harness().await;
+    let name = "x".repeat(100 * 1024);
+    let (status, _) = h.json("POST", "/api/devices", Some(json!({ "name": name }))).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test(start_paused = true)]
 async fn unknown_enrollment_links_do_not_reload_the_store_per_request() {
     let dir = std::env::temp_dir().join(format!("tegata-misses-{}", uuid::Uuid::new_v4()));
     let store = Arc::new(CountingStore::default());

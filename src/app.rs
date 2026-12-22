@@ -20,7 +20,7 @@ use crate::model::{
     AppRule, CertRecord, CertState, Device, DeviceView, EnrollmentRecord, RetiredCert, Seen, State,
 };
 use crate::rules::{clean_groups, normalize_host};
-use crate::util::{password, random_token};
+use crate::util::{Attempts, password, random_token};
 
 pub struct Settings {
     pub public_url: Url,
@@ -65,6 +65,8 @@ pub struct App {
     pub trust: Option<ConfigMapWriter>,
     pub identities: Identities,
     pub clock: SharedClock,
+    /// Look-ups of enrollment links, which need no certificate.
+    pub enroll_lookups: Attempts,
     seen: Mutex<HashMap<String, Seen>>,
     hosts_seen: Mutex<HashMap<String, OffsetDateTime>>,
     publish_lock: Mutex<()>,
@@ -135,6 +137,7 @@ impl App {
         clock: SharedClock,
     ) -> Self {
         Self {
+            enroll_lookups: Attempts::with_limits(clock.clone(), 60, Duration::minutes(1), 10_000),
             settings,
             db,
             ca,

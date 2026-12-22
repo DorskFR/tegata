@@ -151,6 +151,10 @@ The enrollment URL is `/enroll/{token}`, a page of the UI.
 The password protecting both files is only shown on the admin screen that created the
 link. A token works for one download and expires after `enrollment_minutes`.
 
+These three routes take 60 requests a minute per client network (an IPv6 /64) and replica; above that
+they answer `429` with `Retry-After`, and the link stays valid. Request bodies are limited to 64 KiB on
+the whole port.
+
 ## Other
 
 | Method | Path | Response |
