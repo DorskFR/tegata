@@ -141,7 +141,7 @@
 	.versions {
 		display: flex;
 		gap: var(--sp-2);
-		padding-inline-start: calc(1.5rem + var(--sp-2));
+		padding-inline-start: calc(var(--brand-size) + var(--sp-2));
 		color: var(--text-muted);
 		font-size: 0.6875rem;
 		font-variant-numeric: tabular-nums;
