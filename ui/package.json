@@ -15,7 +15,8 @@
 		"preview": "vite preview",
 		"i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy baseLocale",
 		"check": "npm run i18n && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"lint": "prettier --check . && eslint .",
+		"lint": "prettier --check . && eslint . && npm run --silent lint:design",
+		"lint:design": "tsumikit-lint --baseline tsumikit-lint.baseline.json src",
 		"format": "prettier --write .",
 		"test": "npm run i18n && vitest run",
 		"readme:shots": "node scripts/readme-screenshots.mjs"
@@ -23,7 +24,7 @@
 	"dependencies": {
 		"@dorsk/hmm": "^0.12.0",
 		"@dorsk/kagi": "github:DorskFR/kagi#v0.2.1",
-		"@dorsk/tsumikit": "^0.101.0",
+		"@dorsk/tsumikit": "^0.122.0",
 		"uqr": "^0.1.3"
 	},
 	"devDependencies": {
