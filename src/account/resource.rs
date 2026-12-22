@@ -8,8 +8,12 @@ use crate::db::Db;
 use crate::error::{ApiError, ApiResult};
 use crate::model::State;
 
+/// A session ends with the passkey that opened it, also when an older replica stored it late.
 fn is_live(s: &State, token_hash: &str, at: OffsetDateTime) -> bool {
-    s.sessions.iter().any(|x| x.token_hash == token_hash && x.expires_at > at)
+    let stored = |id| s.passkeys.iter().any(|p| p.id == id);
+    s.sessions
+        .iter()
+        .any(|x| x.token_hash == token_hash && x.expires_at > at && x.passkey_id.is_none_or(stored))
 }
 
 /// Refused once `session` has ended, also when that happens while the browser answers.

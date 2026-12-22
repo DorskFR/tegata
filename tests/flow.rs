@@ -1757,3 +1757,27 @@ async fn a_passkey_cannot_be_added_once_its_session_has_ended() {
         assert_eq!((status, kept), expected, "{deleted:?}: {body}");
     }
 }
+
+#[tokio::test]
+async fn a_session_counts_only_while_its_passkey_is_stored() {
+    let h = harness().await;
+    let key = passkey("key");
+    let session = |token: &str, by: uuid::Uuid| tegata::account::SessionRecord {
+        token_hash: tegata::util::sha256_hex(token.as_bytes()),
+        expires_at: h.app.clock.now() + time::Duration::hours(1),
+        passkey_id: Some(by),
+        authenticated_at: Some(h.app.clock.now()),
+    };
+    let sessions = [session("owner", key.id), session("orphan", uuid::Uuid::new_v4())];
+    with_passkey(&h, &key).await;
+    let stored = h.app.db.update(|s| {
+        s.sessions.extend(sessions.iter().cloned());
+        Ok::<_, anyhow::Error>(())
+    });
+    stored.await.unwrap();
+    for (token, expected) in [("owner", StatusCode::OK), ("orphan", StatusCode::UNAUTHORIZED)] {
+        let cookie = format!("tegata_session={token}");
+        let (status, _, _) = h.browser("203.0.113.1", &cookie, "GET", "/api/devices", None).await;
+        assert_eq!(status, expected, "{token}");
+    }
+}
