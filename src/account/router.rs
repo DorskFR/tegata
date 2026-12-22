@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::caller::is_signed_in;
 use super::{Admin, ClientAddress, PasskeyView, cookies};
 use crate::app::AppState;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 
 pub fn api() -> Router<AppState> {
     Router::new()
@@ -26,14 +26,14 @@ pub fn api() -> Router<AppState> {
         .route("/passkeys/{id}", delete(delete_passkey))
 }
 
-async fn session(State(app): State<AppState>, jar: CookieJar) -> Json<Value> {
+async fn session(State(app): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
     let setup_required = app.setup_required();
-    Json(json!({
-        "authenticated": is_signed_in(&app, &jar).await,
+    Ok(Json(json!({
+        "authenticated": is_signed_in(&app, &jar).await?,
         "setup_required": setup_required,
         "rp_name": app.settings.rp_name,
         "feedback_url": app.settings.feedback_url,
-    }))
+    })))
 }
 
 #[derive(Deserialize)]
@@ -94,13 +94,17 @@ async fn login_finish(
     Ok((jar, StatusCode::NO_CONTENT))
 }
 
-async fn logout(State(app): State<AppState>, jar: CookieJar) -> impl IntoResponse {
-    if let Some(token) = cookies::session(&jar)
-        && let Err(err) = app.end_session(token).await
-    {
-        tracing::warn!(error = ?err, "ending a session failed");
+/// Keeps the cookie when the session could not be ended, so signing out can be tried again.
+async fn logout(State(app): State<AppState>, jar: CookieJar) -> ApiResult<impl IntoResponse> {
+    if let Some(token) = cookies::session(&jar) {
+        app.end_session(token).await.map_err(|err| {
+            tracing::error!(error = ?err, "ending a session failed");
+            ApiError::Unavailable(
+                "signing out failed, you may still be signed in: try again".into(),
+            )
+        })?;
     }
-    (jar.remove(cookies::no_session()), StatusCode::NO_CONTENT)
+    Ok((jar.remove(cookies::no_session()), StatusCode::NO_CONTENT))
 }
 
 async fn passkeys(State(app): State<AppState>, _: Admin) -> Json<Vec<PasskeyView>> {

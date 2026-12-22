@@ -5,7 +5,8 @@ All JSON. Timestamps are RFC 3339 strings. The admin API (`/api/*` except
 passkey login. Mutating requests must send `Content-Type: application/json` and an
 `Origin` matching the configured public URL.
 
-Errors: non-2xx with `{ "error": "<message>" }`.
+Errors: non-2xx with `{ "error": "<message>" }`. A request with a session cookie gets `503`
+while the stored state is too old to decide on (`TEGATA_MAX_STATE_AGE_SECONDS`).
 
 ## Session and passkeys
 
@@ -16,7 +17,7 @@ Errors: non-2xx with `{ "error": "<message>" }`.
 | POST | `/api/auth/register/finish` | `{ "credential": RegistrationResponseJSON }` (the name given at the start is kept) | `204` |
 | POST | `/api/auth/login/start` | `{}` | `{ "publicKey": PublicKeyCredentialRequestOptionsJSON }` |
 | POST | `/api/auth/login/finish` | `AuthenticationResponseJSON` (from `credential.toJSON()`) | `204`, sets cookie |
-| POST | `/api/auth/logout` | | `204` |
+| POST | `/api/auth/logout` | | `204`; `503` when the session could not be ended, which keeps the cookie |
 | GET | `/api/passkeys` | | `Passkey[]` |
 | DELETE | `/api/passkeys/{id}` | | `204` (refused for the last passkey or a sign-in older than 5 minutes) |
 

@@ -55,21 +55,18 @@ pub async fn add_first_passkey(
     .await
 }
 
-pub async fn update_passkey(db: &Db, id: Uuid, passkey: &Passkey) -> ApiResult<()> {
+/// Ends the sessions the passkey opened, too. Refused once `session` has ended.
+pub async fn remove_passkey(
+    db: &Db,
+    clock: &SharedClock,
+    id: Uuid,
+    keep_last: bool,
+    session: &SessionRecord,
+) -> ApiResult<Removal> {
     db.update(|s| {
-        if let Some(record) = s.passkeys.iter_mut().find(|p| p.id == id)
-            && counter(passkey) >= counter(&record.passkey)
-        {
-            record.passkey = passkey.clone();
+        if !is_live(s, &session.token_hash, clock.now()) {
+            return Err(ApiError::Unauthorized);
         }
-        Ok(())
-    })
-    .await
-}
-
-/// Ends the sessions the passkey opened, too.
-pub async fn remove_passkey(db: &Db, id: Uuid, keep_last: bool) -> ApiResult<Removal> {
-    db.update(|s| {
         if !s.passkeys.iter().any(|p| p.id == id) {
             return Ok(Removal::NotFound);
         }
@@ -83,25 +80,42 @@ pub async fn remove_passkey(db: &Db, id: Uuid, keep_last: bool) -> ApiResult<Rem
     .await
 }
 
+pub enum SignIn {
+    /// With the passkey's name.
+    Opened(String),
+    /// The signature counter did not move past the stored one, so the key may have been cloned.
+    Cloned(String),
+}
+
 /// Opens the session in the write that finds its passkey, so none outlives a passkey deleted
-/// meanwhile. The passkey's name comes back.
+/// meanwhile, and that compares the counter, so no two sign-ins pass with the same one. `used`
+/// is the passkey as the sign-in changed it, `None` if it did not even move its counter.
 pub async fn sign_in(
     db: &Db,
     clock: &SharedClock,
     id: Uuid,
+    used: Option<&Passkey>,
     session: &SessionRecord,
-) -> ApiResult<String> {
+) -> ApiResult<SignIn> {
+    let count = used.map_or(0, counter);
     db.update(|s| {
         let record = s
             .passkeys
             .iter_mut()
             .find(|p| p.id == id)
             .ok_or_else(|| ApiError::Forbidden("passkey is not registered".into()))?;
-        record.last_used_at = Some(clock.now());
         let name = record.name.clone();
+        let stored = counter(&record.passkey);
+        if stored > 0 && count <= stored {
+            return Ok(SignIn::Cloned(name));
+        }
+        if let Some(used) = used {
+            record.passkey = used.clone();
+        }
+        record.last_used_at = Some(clock.now());
         s.prune(clock.now());
         s.sessions.push(session.clone());
-        Ok(name)
+        Ok(SignIn::Opened(name))
     })
     .await
 }

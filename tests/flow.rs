@@ -841,12 +841,10 @@ async fn wrong_methods_on_enrollment_links_do_not_use_up_the_limit() {
     }
 }
 
-#[tokio::test]
-async fn admin_routes_need_a_session() {
-    let h = harness().await;
+fn admin_routes() -> [(&'static str, String, Option<Value>); 16] {
     let id = uuid::Uuid::new_v4();
     let groups = json!({ "groups": [] });
-    let routes = [
+    [
         ("GET", "/api/devices".to_owned(), None),
         ("POST", "/api/devices".to_owned(), Some(json!({ "name": "Phone" }))),
         ("DELETE", format!("/api/devices/{id}"), None),
@@ -863,8 +861,13 @@ async fn admin_routes_need_a_session() {
         ("PUT", "/api/apps".to_owned(), Some(json!({ "hosts": ["app.test"], "groups": [] }))),
         ("PUT", "/api/apps/app.test".to_owned(), Some(groups)),
         ("DELETE", "/api/apps/app.test".to_owned(), None),
-    ];
-    for (method, uri, body) in routes {
+    ]
+}
+
+#[tokio::test]
+async fn admin_routes_need_a_session() {
+    let h = harness().await;
+    for (method, uri, body) in admin_routes() {
         let (signed_out, _, _) = h.call(method, &uri, body.clone(), false).await;
         assert_eq!(signed_out, StatusCode::UNAUTHORIZED, "{method} {uri}");
         let (signed_in, _, _) = h.call(method, &uri, body, true).await;
@@ -1486,7 +1489,30 @@ impl tegata::store::Store for FailingStore {
         state: &tegata::model::State,
         version: Option<u64>,
     ) -> Result<u64, tegata::store::SaveError> {
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(anyhow::anyhow!("store unreachable").into());
+        }
         self.inner.save(state, version).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_sign_out_says_so_and_keeps_the_cookie() {
+    let dir = temp_dir("sign-out");
+    let store = Arc::new(FailingStore::default());
+    let app = cli_with(&dir, &[]).build_with_store(Some(store.clone())).await.unwrap();
+    let app: Arc<App> = Arc::new(app);
+    let session = app.open_session(1).await.unwrap();
+    let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
+    for (failing, expected, sessions) in
+        [(true, StatusCode::SERVICE_UNAVAILABLE, 1), (false, StatusCode::NO_CONTENT, 0)]
+    {
+        store.failing.store(failing, std::sync::atomic::Ordering::SeqCst);
+        let (status, body, headers) = h.call("POST", "/api/auth/logout", None, true).await;
+        assert_eq!(status, expected);
+        assert_eq!(h.app.db.read().sessions.len(), sessions);
+        assert_eq!(headers.contains_key(header::SET_COOKIE), !failing, "{headers:?}");
+        assert_eq!(String::from_utf8(body).unwrap().contains("may still be signed in"), failing);
     }
 }
 
@@ -1499,6 +1525,7 @@ async fn a_replica_that_cannot_reload_stops_answering() {
     let session = app.open_session(1).await.unwrap();
     let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
     let fp = installed(&h, "phone", &["everyone"]).await;
+    with_passkey(&h, &passkey("key")).await;
     let health = |router: axum::Router| async move {
         let req = Request::builder().uri("/healthz").body(Body::empty()).unwrap();
         router.oneshot(req).await.unwrap().status()
@@ -1511,11 +1538,28 @@ async fn a_replica_that_cannot_reload_stops_answering() {
     assert_eq!(h.authz(&fp).await, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(health(tegata::router(h.app.clone())).await, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(health(tegata::authz_router(h.app.clone())).await, StatusCode::OK, "liveness");
+    let start = json!({ "name": "another" });
+    let session_routes = [
+        ("GET", "/api/session".to_owned(), None),
+        ("POST", "/api/auth/register/start".to_owned(), Some(start)),
+    ];
+    for (method, uri, body) in admin_routes().into_iter().chain(session_routes) {
+        let (status, _, _) = h.call(method, &uri, body, true).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+    }
+    let cookies = format!("{}; tegata_challenge=any", h.cookie);
+    let answer = Some(json!({ "credential": forged_attestation() }));
+    let (status, _, _) =
+        h.browser("203.0.113.1", &cookies, "POST", "/api/auth/register/finish", answer).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "register/finish");
+    let (status, _, _) = h.call("GET", "/api/session", None, false).await;
+    assert_eq!(status, StatusCode::OK, "nothing to decide without a cookie");
 
     store.failing.store(false, std::sync::atomic::Ordering::SeqCst);
     h.app.db.refresh().await.unwrap();
     assert_eq!(h.authz(&fp).await, StatusCode::OK);
     assert_eq!(health(tegata::router(h.app.clone())).await, StatusCode::OK);
+    assert_eq!(h.json("GET", "/api/devices", None).await.0, StatusCode::OK);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1625,6 +1669,77 @@ async fn a_second_first_setup_is_refused() {
     assert_eq!((state.passkeys.len(), state.sessions.len()), (1, 1));
 }
 
+/// Holds the write of a first passkey until another one is ready, too.
+struct TwoFirstsStore {
+    inner: tegata::store::MemoryStore,
+    both: tokio::sync::Barrier,
+}
+
+#[async_trait::async_trait]
+impl tegata::store::Store for TwoFirstsStore {
+    async fn load(&self) -> anyhow::Result<(tegata::model::State, Option<u64>)> {
+        self.inner.load().await
+    }
+
+    async fn save(
+        &self,
+        state: &tegata::model::State,
+        version: Option<u64>,
+    ) -> Result<u64, tegata::store::SaveError> {
+        if state.passkeys.len() == 1 {
+            self.both.wait().await;
+        }
+        self.inner.save(state, version).await
+    }
+}
+
+#[tokio::test]
+async fn of_two_first_setups_at_the_same_moment_one_wins() {
+    let inner = tegata::store::MemoryStore::default();
+    let store: Arc<dyn tegata::store::Store> =
+        Arc::new(TwoFirstsStore { inner, both: tokio::sync::Barrier::new(2) });
+    let (a, b) = (replica(&store).await, replica(&store).await);
+    let first = start_setup(&a, &mut SoftKey::new(1)).await;
+    let second = start_setup(&b, &mut SoftKey::new(2)).await;
+    let both = async { tokio::join!(finish_setup(&a, first), finish_setup(&b, second)) };
+    let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(10), both).await.unwrap();
+    let mut statuses = [a.0, b.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::NO_CONTENT, StatusCode::CONFLICT], "{} {}", a.1, b.1);
+    let cookies = [a.2, b.2].iter().filter(|h| h.contains_key(header::SET_COOKIE)).count();
+    let (state, _) = store.load().await.unwrap();
+    assert_eq!((cookies, state.passkeys.len(), state.sessions.len()), (1, 1, 1));
+}
+
+#[tokio::test]
+async fn two_sign_ins_with_the_same_counter_are_not_both_accepted() {
+    let store: Arc<dyn tegata::store::Store> = Arc::new(tegata::store::MemoryStore::default());
+    let (a, b) = (replica(&store).await, replica(&store).await);
+    let mut key = SoftKey::new(1);
+    let setup = start_setup(&a, &mut key).await;
+    assert_eq!(finish_setup(&a, setup).await.0, StatusCode::NO_CONTENT);
+    b.app.db.refresh().await.unwrap();
+
+    let start = async |h: &Harness, key: &SoftKey| {
+        let (_, options, headers) =
+            h.browser("203.0.113.1", "", "POST", "/api/auth/login/start", None).await;
+        (challenge_cookie(&headers), Some(key.sign(&options)))
+    };
+    let finish = async |h: &Harness, (challenge, answer): (String, Option<Value>)| {
+        h.browser("203.0.113.1", &challenge, "POST", "/api/auth/login/finish", answer).await
+    };
+    key.counter = 1;
+    let (original, clone) = (start(&a, &key).await, start(&b, &key).await);
+    key.counter = 2;
+    let next = start(&b, &key).await;
+    assert_eq!(finish(&a, original).await.0, StatusCode::NO_CONTENT);
+    let (status, body, headers) = finish(&b, clone).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    assert_eq!(finish(&b, next).await.0, StatusCode::NO_CONTENT, "the counter moved on");
+    assert_eq!(store.load().await.unwrap().0.sessions.len(), 3);
+}
+
 #[tokio::test]
 async fn refused_sign_ins_and_registrations_set_no_cookie() {
     let h = harness().await;
@@ -1652,10 +1767,13 @@ enum Deleted {
     BeforeTheWrite,
     AfterTheWrite,
     BeforeASecondIsAdded,
+    SessionsBeforeARemoval,
+    HigherCounterBeforeTheWrite,
 }
 
 /// Another replica deletes the passkeys around the write that notes the first use of one, or
-/// just before the write that adds a second.
+/// just before the write that adds a second; or it ends all sessions before one is removed,
+/// or stores a higher counter just before a sign-in is stored.
 #[derive(Default)]
 struct RacingStore {
     inner: tegata::store::MemoryStore,
@@ -1686,11 +1804,26 @@ impl tegata::store::Store for RacingStore {
         let used = state.passkeys.iter().any(|p| p.last_used_at.is_some());
         let second = state.passkeys.len() == 2;
         let race = self.race.lock().unwrap().take_if(|race| match race {
-            Deleted::BeforeTheWrite | Deleted::AfterTheWrite => used,
+            Deleted::BeforeTheWrite
+            | Deleted::AfterTheWrite
+            | Deleted::HigherCounterBeforeTheWrite => used,
             Deleted::BeforeASecondIsAdded => second,
+            Deleted::SessionsBeforeARemoval => state.passkeys.len() == 1,
         });
         if matches!(race, Some(Deleted::BeforeTheWrite | Deleted::BeforeASecondIsAdded)) {
             self.delete_passkeys().await;
+        }
+        if matches!(race, Some(Deleted::SessionsBeforeARemoval)) {
+            let (mut state, version) = self.inner.load().await?;
+            state.sessions.clear();
+            self.inner.save(&state, version).await?;
+        }
+        if matches!(race, Some(Deleted::HigherCounterBeforeTheWrite)) {
+            let (mut state, version) = self.inner.load().await?;
+            let mut passkey = serde_json::to_value(&state.passkeys[0].passkey).unwrap();
+            passkey["cred"]["counter"] = 9.into();
+            state.passkeys[0].passkey = serde_json::from_value(passkey).unwrap();
+            self.inner.save(&state, version).await?;
         }
         let saved = self.inner.save(state, version).await;
         if matches!(race, Some(Deleted::AfterTheWrite)) {
@@ -1727,6 +1860,45 @@ async fn a_passkey_deleted_during_its_sign_in_leaves_no_session() {
         } else {
             assert!(!headers.contains_key(header::SET_COOKIE));
         }
+    }
+}
+
+#[tokio::test]
+async fn a_higher_counter_stored_during_the_sign_in_refuses_it() {
+    let racing = Arc::new(RacingStore::default());
+    let store: Arc<dyn tegata::store::Store> = racing.clone();
+    let h = replica(&store).await;
+    let mut key = SoftKey::new(1);
+    let setup = start_setup(&h, &mut key).await;
+    assert_eq!(finish_setup(&h, setup).await.0, StatusCode::NO_CONTENT);
+    key.counter = 5;
+    *racing.race.lock().unwrap() = Some(Deleted::HigherCounterBeforeTheWrite);
+    let (status, body, headers) = sign_in(&h, &key).await;
+    assert!(racing.race.lock().unwrap().is_none(), "the race never happened");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    let (state, _) = store.load().await.unwrap();
+    let passkey = serde_json::to_value(&state.passkeys[0].passkey).unwrap();
+    assert_eq!((state.sessions.len(), &passkey["cred"]["counter"]), (1, &json!(9)));
+    key.counter = 10;
+    assert_eq!(sign_in(&h, &key).await.0, StatusCode::NO_CONTENT, "a retry works");
+}
+
+#[tokio::test]
+async fn a_sign_in_that_changes_only_the_backup_state_stores_it() {
+    let store: Arc<dyn tegata::store::Store> = Arc::new(tegata::store::MemoryStore::default());
+    let h = replica(&store).await;
+    let mut key = SoftKey::new(1);
+    key.backed_up = false;
+    let setup = start_setup(&h, &mut key).await;
+    assert_eq!(finish_setup(&h, setup).await.0, StatusCode::NO_CONTENT);
+    for backed_up in [false, true] {
+        key.backed_up = backed_up;
+        let (status, body, _) = sign_in(&h, &key).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        let (state, _) = store.load().await.unwrap();
+        let passkey = serde_json::to_value(&state.passkeys[0].passkey).unwrap();
+        assert_eq!(passkey["cred"]["backup_state"], backed_up);
     }
 }
 
@@ -1779,5 +1951,30 @@ async fn a_session_counts_only_while_its_passkey_is_stored() {
         let cookie = format!("tegata_session={token}");
         let (status, _, _) = h.browser("203.0.113.1", &cookie, "GET", "/api/devices", None).await;
         assert_eq!(status, expected, "{token}");
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_is_removed_through_another_replica_only_by_a_live_session() {
+    for race in [None, Some(Deleted::SessionsBeforeARemoval)] {
+        let racing = Arc::new(RacingStore::default());
+        let store: Arc<dyn tegata::store::Store> = racing.clone();
+        let (a, b) = (replica(&store).await, replica(&store).await);
+        let setup = start_setup(&a, &mut SoftKey::new(1)).await;
+        let session = cookie_of(&finish_setup(&a, setup).await.2, "tegata_session");
+        let other = passkey("other");
+        with_passkey(&a, &other).await;
+        b.app.db.refresh().await.unwrap();
+
+        *racing.race.lock().unwrap() = race;
+        let uri = format!("/api/passkeys/{}", other.id);
+        let (status, body, _) = b.browser("203.0.113.1", &session, "DELETE", &uri, None).await;
+        assert!(racing.race.lock().unwrap().is_none(), "the race never happened");
+        let kept = store.load().await.unwrap().0.passkeys.len();
+        let expected = match race {
+            None => (StatusCode::NO_CONTENT, 1),
+            Some(_) => (StatusCode::UNAUTHORIZED, 2),
+        };
+        assert_eq!((status, kept), expected, "{race:?}: {body}");
     }
 }

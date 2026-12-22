@@ -29,7 +29,7 @@ pub struct Settings {
     pub extra_ca_pem: Vec<String>,
     pub extra_crl_pem: Vec<String>,
     pub setup_token: String,
-    /// Oldest state `/authz` and readiness accept before refusing.
+    /// Oldest state `/authz`, the admin API and readiness accept before refusing.
     pub max_state_age: std::time::Duration,
     /// Proxies in front of Envoy that append to `X-Forwarded-For`.
     pub trusted_hops: usize,

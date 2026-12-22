@@ -7,7 +7,7 @@ use axum_extra::extract::CookieJar;
 
 use super::cookies;
 use crate::app::{App, AppState};
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiResult};
 
 /// The client address the gateway saw, if tegata sits behind one.
 pub struct ClientAddress(pub Option<IpAddr>);
@@ -26,10 +26,10 @@ impl FromRequestParts<AppState> for ClientAddress {
     }
 }
 
-pub async fn is_signed_in(app: &App, jar: &CookieJar) -> bool {
+pub async fn is_signed_in(app: &App, jar: &CookieJar) -> ApiResult<bool> {
     match cookies::session(jar) {
         Some(token) => app.session_valid(token).await,
-        None => false,
+        None => Ok(false),
     }
 }
 
@@ -44,6 +44,6 @@ impl FromRequestParts<AppState> for Admin {
         app: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
-        if is_signed_in(app, &jar).await { Ok(Self) } else { Err(ApiError::Unauthorized) }
+        if is_signed_in(app, &jar).await? { Ok(Self) } else { Err(ApiError::Unauthorized) }
     }
 }

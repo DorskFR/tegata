@@ -10,6 +10,9 @@ use crate::store::{SaveError, Store};
 /// Lower bound between two store loads triggered by cache misses.
 pub const MISS_RELOAD_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Enough to get through while another replica keeps writing, and still over within seconds.
+const WRITE_ATTEMPTS: u64 = 20;
+
 type Snapshot = (Arc<State>, Option<u64>);
 
 /// Cached state with serialized, compare-and-set writes. Readers get the last committed
@@ -109,7 +112,7 @@ impl Db {
     {
         let _writer = self.writer.lock().await;
         let (mut base, mut version) = self.current();
-        for _ in 0..3 {
+        for attempt in 0..WRITE_ATTEMPTS {
             let mut next = State::clone(&*base);
             let out = f(&mut next)?;
             let started = Instant::now();
@@ -120,6 +123,8 @@ impl Db {
                     return Ok(out);
                 }
                 Err(SaveError::Conflict) => {
+                    let pause = rand::random_range(0..=5 * attempt);
+                    tokio::time::sleep(Duration::from_millis(pause)).await;
                     let started = Instant::now();
                     let (state, loaded) = self.store.load().await?;
                     self.confirm(started);
@@ -287,6 +292,49 @@ mod tests {
             .map(|s| s.token_hash)
             .collect();
         assert_eq!(hashes, ["logged-in", "later"]);
+    }
+
+    /// Another replica writes just before each of the first `conflicts` saves.
+    struct BusyStore {
+        inner: MemoryStore,
+        conflicts: AtomicU32,
+    }
+
+    #[async_trait]
+    impl Store for BusyStore {
+        async fn load(&self) -> anyhow::Result<(State, Option<u64>)> {
+            self.inner.load().await
+        }
+
+        async fn save(&self, state: &State, version: Option<u64>) -> Result<u64, SaveError> {
+            let left = self.conflicts.load(Ordering::SeqCst);
+            if left > 0 {
+                self.conflicts.store(left - 1, Ordering::SeqCst);
+                let (theirs, current) = self.inner.load().await?;
+                self.inner.save(&theirs, current).await?;
+            }
+            self.inner.save(state, version).await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn update_outlasts_a_busy_replica_but_not_forever() {
+        for (conflicts, written) in [(15, true), (u32::MAX, false)] {
+            let store = Arc::new(BusyStore {
+                inner: MemoryStore::default(),
+                conflicts: AtomicU32::new(conflicts),
+            });
+            let db = Db::open(store.clone()).await.unwrap();
+            let started = Instant::now();
+            let result = db.update(|s| {
+                s.sessions.push(session("mine"));
+                Ok::<_, anyhow::Error>(())
+            });
+            assert_eq!(result.await.is_ok(), written, "{conflicts} conflicts");
+            assert!(started.elapsed() < Duration::from_secs(5));
+            let stored = store.inner.load().await.unwrap().0.sessions.len();
+            assert_eq!(stored, usize::from(written));
+        }
     }
 
     #[tokio::test(start_paused = true)]

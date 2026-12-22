@@ -1,4 +1,5 @@
 use std::future::{Future, ready};
+use std::sync::OnceLock;
 
 use kagi::{CredentialStore, Passkey, Removal, Stored, StoredPasskey};
 use uuid::Uuid;
@@ -10,8 +11,10 @@ use crate::error::{ApiError, ApiResult};
 /// The admin's passkeys in the shared state, as kagi sees them.
 pub struct Passkeys<'a> {
     pub app: &'a App,
-    /// Whose passkeys may be added to; nothing can be added without one.
+    /// Whoever adds or removes a passkey; neither works without one.
     pub session: Option<&'a SessionRecord>,
+    /// The passkey as its sign-in changed it, for the write that opens the session.
+    pub used: OnceLock<Passkey>,
 }
 
 fn stored(record: &PasskeyRecord) -> Stored<Passkeys<'_>> {
@@ -55,12 +58,14 @@ impl CredentialStore for Passkeys<'_> {
         Ok(id)
     }
 
-    async fn update(&self, id: &Uuid, passkey: &Passkey) -> ApiResult<()> {
-        resource::update_passkey(&self.app.db, *id, passkey).await
+    fn update(&self, _: &Uuid, passkey: &Passkey) -> impl Future<Output = ApiResult<()>> + Send {
+        self.used.get_or_init(|| passkey.clone());
+        ready(Ok(()))
     }
 
     async fn remove(&self, (): &(), id: &Uuid, keep_last: bool) -> ApiResult<Removal> {
-        resource::remove_passkey(&self.app.db, *id, keep_last).await
+        let session = self.session.ok_or(ApiError::Unauthorized)?;
+        resource::remove_passkey(&self.app.db, &self.app.clock, *id, keep_last, session).await
     }
 }
 
@@ -69,7 +74,7 @@ mod tests {
     use clap::Parser;
 
     use super::super::cookies;
-    use super::super::resource::counter;
+    use super::super::resource::{SignIn, counter, sign_in};
     use super::*;
 
     fn with_counter(passkey: &Passkey, counter: u64) -> Passkey {
@@ -101,10 +106,14 @@ mod tests {
         let id = store.add(&(), &with_counter(&fixture, 10), "key").await.unwrap();
         let stored = || counter(&app.db.read().passkeys[0].passkey);
 
-        store.update(&id, &with_counter(&fixture, 3)).await.unwrap();
-        assert_eq!(stored(), 10, "a stale replica cannot roll the counter back");
-        store.update(&id, &with_counter(&fixture, 11)).await.unwrap();
-        assert_eq!(stored(), 11);
+        for (used, opened, after) in
+            [(Some(3), false, 10), (Some(10), false, 10), (None, false, 10), (Some(11), true, 11)]
+        {
+            let used = used.map(|n| with_counter(&fixture, n));
+            let answer = sign_in(&app.db, &app.clock, id, used.as_ref(), &session).await.unwrap();
+            assert_eq!(matches!(answer, SignIn::Opened(_)), opened, "after {after}");
+            assert_eq!(stored(), after, "a stale replica cannot roll the counter back");
+        }
 
         assert_eq!(
             cookies::new_session(&app.settings, "token".into()).to_string(),
