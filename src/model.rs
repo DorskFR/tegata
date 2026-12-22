@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use crate::enroll::EnrollmentRecord;
 use crate::identities::ServiceIdentity;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -92,19 +93,6 @@ pub struct SessionRecord {
     pub passkey_id: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339::option", default)]
     pub authenticated_at: Option<OffsetDateTime>,
-}
-
-/// A one-shot install link. The bundles are encrypted with a password that is not stored.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct EnrollmentRecord {
-    pub token_hash: String,
-    pub device_id: Uuid,
-    pub device_name: String,
-    pub serial: String,
-    pub p12_base64: String,
-    pub mobileconfig: String,
-    #[serde(with = "time::serde::rfc3339")]
-    pub expires_at: OffsetDateTime,
 }
 
 /// A hostname behind the gateway. Only devices sharing one of `groups` pass.

@@ -8,19 +8,16 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::auth::Auth;
-use crate::bundle;
 use crate::ca::Ca;
 use crate::clock::SharedClock;
 use crate::db::Db;
-use crate::enroll::{encode_p12, p12_bytes, token_hash};
+use crate::enroll::{Enrollment, EnrollmentRecord};
 use crate::error::{ApiError, ApiResult};
 use crate::identities::Identities;
 use crate::kube::ConfigMapWriter;
-use crate::model::{
-    AppRule, CertRecord, CertState, Device, DeviceView, EnrollmentRecord, RetiredCert, Seen, State,
-};
+use crate::model::{AppRule, CertRecord, CertState, Device, DeviceView, RetiredCert, Seen, State};
 use crate::rules::{clean_groups, normalize_host};
-use crate::util::{Attempts, password, random_token};
+use crate::util::Attempts;
 
 pub struct Settings {
     pub public_url: Url,
@@ -77,24 +74,9 @@ const MAX_TRACKED_HOSTS: usize = 1000;
 pub type AppState = Arc<App>;
 
 #[derive(Serialize)]
-pub struct Enrollment {
-    /// The certificate this link installs.
-    pub serial: String,
-    pub url: String,
-    pub password: String,
-    #[serde(with = "time::serde::rfc3339")]
-    pub expires_at: OffsetDateTime,
-}
-
-#[derive(Serialize)]
 pub struct Created {
     pub device: DeviceView,
     pub enrollment: Enrollment,
-}
-
-pub enum Download {
-    Profile,
-    Pkcs12,
 }
 
 pub enum AuthzDecision {
@@ -179,49 +161,6 @@ impl App {
             )));
         }
         Ok(Duration::days(i64::from(days)))
-    }
-
-    async fn issue_pending(
-        &self,
-        device_id: Uuid,
-        name: &str,
-        validity: Duration,
-    ) -> ApiResult<(CertRecord, EnrollmentRecord, Enrollment)> {
-        let latest = self.ca.not_after() - Duration::minutes(5) - self.clock.now();
-        let issued = self.ca.issue(name, validity.min(latest)).await?;
-        let password = password();
-        let p12 = bundle::pkcs12(&issued, name, &password)?;
-        let mobileconfig = bundle::mobileconfig(device_id, name, &p12);
-        let expires_at =
-            self.clock.now() + Duration::minutes(i64::from(self.settings.enrollment_minutes));
-        let token = random_token();
-        let record = CertRecord {
-            serial: issued.serial.clone(),
-            fingerprint_sha256: issued.fingerprint(),
-            not_before: issued.not_before,
-            not_after: issued.not_after,
-            enrollment_expires_at: Some(expires_at),
-            enrolled_at: None,
-            revoked_at: None,
-            ca_revoked_at: None,
-            superseded: false,
-        };
-        let link = EnrollmentRecord {
-            token_hash: token_hash(&token),
-            device_id,
-            device_name: name.to_owned(),
-            serial: issued.serial,
-            p12_base64: encode_p12(&p12),
-            mobileconfig,
-            expires_at,
-        };
-        let url = self
-            .settings
-            .public_url
-            .join(&format!("enroll/{token}"))
-            .map_err(|e| ApiError::Internal(e.into()))?;
-        let serial = record.serial.clone();
-        Ok((record, link, Enrollment { serial, url: url.to_string(), password, expires_at }))
     }
 
     pub async fn create_device(
@@ -381,7 +320,7 @@ impl App {
 
     /// Revokes each serial at the CA and records which ones it confirmed; the sweep
     /// retries the rest, so callers never fail on it.
-    async fn revoke_serials(&self, serials: &[String]) {
+    pub(crate) async fn revoke_serials(&self, serials: &[String]) {
         let mut confirmed = Vec::new();
         for serial in serials {
             match self.ca.revoke(serial).await {
@@ -412,55 +351,6 @@ impl App {
         if let Err(err) = self.publish_trust().await {
             tracing::error!(error = ?err, "publishing the CRL after a revocation failed");
         }
-    }
-
-    /// Hands out the bundle once, marks the cert installed and retires the one it replaces.
-    /// Taking the link is one check-and-set write, so only one replica can serve it.
-    pub async fn download(&self, token: &str, kind: &Download) -> ApiResult<(Vec<u8>, String)> {
-        let hash = token_hash(token);
-        let mut superseded = Vec::new();
-        let mut take = |s: &mut State| {
-            superseded.clear();
-            let t = self.clock.now();
-            s.prune(t);
-            let at = s
-                .enrollments
-                .iter()
-                .position(|e| e.token_hash == hash)
-                .ok_or(ApiError::NotFound)?;
-            let link = s.enrollments.remove(at);
-            let d =
-                s.devices.iter_mut().find(|d| d.id == link.device_id).ok_or(ApiError::NotFound)?;
-            let cert = d.cert_mut(&link.serial).ok_or(ApiError::NotFound)?;
-            if cert.state(t) != CertState::Pending {
-                return Err(ApiError::NotFound);
-            }
-            cert.enrolled_at = Some(t);
-            for old in d.certs.iter_mut().filter(|c| c.serial != link.serial) {
-                if old.state(t) == CertState::Active {
-                    old.revoked_at = Some(t);
-                    old.superseded = true;
-                    superseded.push(old.serial.clone());
-                }
-            }
-            Ok::<_, ApiError>(link)
-        };
-        let link = match self.db.update(&mut take).await {
-            Err(ApiError::NotFound) => {
-                if let Err(err) = self.db.refresh_on_miss().await {
-                    tracing::warn!(error = ?err, "refreshing state failed");
-                }
-                self.db.update(&mut take).await
-            }
-            other => other,
-        }?;
-        tracing::info!(device = %link.device_name, serial = %link.serial, "certificate downloaded");
-        let bundle = match kind {
-            Download::Profile => link.mobileconfig.into_bytes(),
-            Download::Pkcs12 => p12_bytes(&link)?,
-        };
-        self.revoke_serials(&superseded).await;
-        Ok((bundle, link.device_name))
     }
 
     /// Revokes certs whose install link expired or was lost in a restart, and retries

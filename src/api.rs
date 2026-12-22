@@ -8,9 +8,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::app::{AppState, Download};
+use crate::app::AppState;
 use crate::auth::{Admin, ClientAddress, SESSION_COOKIE, is_signed_in};
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 use crate::rules::{Caller, CallerDevice, caller_device};
 
 pub async fn session(State(app): State<AppState>, jar: CookieJar) -> Json<Value> {
@@ -198,49 +198,6 @@ pub async fn delete_device(
 ) -> ApiResult<StatusCode> {
     app.delete_device(id).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn enrollment(
-    State(app): State<AppState>,
-    Path(token): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let (device_name, expires_at) = app.enrollment_info(&token).await.ok_or(ApiError::NotFound)?;
-    Ok(Json(json!({
-        "device_name": device_name,
-        "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).map_err(|e| ApiError::Internal(e.into()))?,
-    })))
-}
-
-fn attachment(bytes: Vec<u8>, content_type: &'static str, name: &str, extension: &str) -> Response {
-    let stem: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
-        .collect();
-    let safe = format!("{stem}.{extension}");
-    let mut resp = bytes.into_response();
-    let headers = resp.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{safe}\"")) {
-        headers.insert(header::CONTENT_DISPOSITION, value);
-    }
-    resp
-}
-
-pub async fn download_profile(
-    State(app): State<AppState>,
-    Path(token): Path<String>,
-) -> ApiResult<Response> {
-    let (bytes, name) = app.download(&token, &Download::Profile).await?;
-    Ok(attachment(bytes, "application/x-apple-aspen-config", &name, "mobileconfig"))
-}
-
-pub async fn download_p12(
-    State(app): State<AppState>,
-    Path(token): Path<String>,
-) -> ApiResult<Response> {
-    let (bytes, name) = app.download(&token, &Download::Pkcs12).await?;
-    Ok(attachment(bytes, "application/x-pkcs12", &name, "p12"))
 }
 
 pub async fn ca_pem(State(app): State<AppState>) -> Response {

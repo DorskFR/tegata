@@ -2,7 +2,6 @@ pub mod api;
 pub mod app;
 pub mod auth;
 pub mod authz;
-pub mod bundle;
 pub mod ca;
 pub mod ceremonies;
 pub mod clock;
@@ -29,7 +28,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
 
 pub use crate::app::{App, AppState};
-use crate::auth::ClientAddress;
 use crate::error::ApiError;
 
 const MAX_BODY: usize = 64 * 1024;
@@ -39,7 +37,6 @@ pub fn router(app: AppState) -> Router {
         app.settings.feedback_origin().as_deref(),
     ))
     .unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
-    let limited = middleware::from_fn_with_state(app.clone(), limit_enroll_lookups);
     let api = Router::new()
         .route("/session", get(api::session))
         .route("/config", get(api::config))
@@ -58,15 +55,11 @@ pub fn router(app: AppState) -> Router {
         .route("/devices/{id}/rotate", post(api::rotate))
         .route("/devices/{id}/enrollment", post(api::new_enrollment))
         .route("/devices/{id}/revoke", post(api::revoke))
-        .route("/enroll/{token}", get(api::enrollment).route_layer(limited.clone()))
+        .merge(enroll::router::api(&app))
         .route_layer(middleware::from_fn_with_state(app.clone(), same_origin));
     Router::new()
         .nest("/api", api)
-        .route(
-            "/enroll/{token}/profile.mobileconfig",
-            get(api::download_profile).route_layer(limited.clone()),
-        )
-        .route("/enroll/{token}/device.p12", get(api::download_p12).route_layer(limited))
+        .merge(enroll::router::downloads(&app))
         .route("/ca.crt", get(api::ca_pem))
         .route("/crl.pem", get(api::crl_pem))
         .route("/healthz", get(ready))
@@ -109,20 +102,6 @@ async fn same_origin(State(app): State<AppState>, req: Request, next: Next) -> R
         return ApiError::Forbidden("cross-origin request refused".into()).into_response();
     }
     next.run(req).await
-}
-
-/// These routes look up a token for anyone, without a certificate.
-async fn limit_enroll_lookups(
-    State(app): State<AppState>,
-    ClientAddress(address): ClientAddress,
-    req: Request,
-    next: Next,
-) -> Response {
-    if app.enroll_lookups.hit(address) {
-        return next.run(req).await;
-    }
-    let refused = ApiError::TooManyRequests("too many requests, try again in a minute".into());
-    ([(header::RETRY_AFTER, "60")], refused).into_response()
 }
 
 async fn security_headers(csp: HeaderValue, req: Request, next: Next) -> Response {
