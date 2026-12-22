@@ -1,4 +1,5 @@
 use kagi::{Passkey, Removal};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{PasskeyRecord, SessionRecord};
@@ -7,8 +8,21 @@ use crate::db::Db;
 use crate::error::{ApiError, ApiResult};
 use crate::model::State;
 
-pub async fn add_passkey(db: &Db, record: &PasskeyRecord) -> ApiResult<()> {
+fn is_live(s: &State, token_hash: &str, at: OffsetDateTime) -> bool {
+    s.sessions.iter().any(|x| x.token_hash == token_hash && x.expires_at > at)
+}
+
+/// Refused once `session` has ended, also when that happens while the browser answers.
+pub async fn add_passkey(
+    db: &Db,
+    clock: &SharedClock,
+    record: &PasskeyRecord,
+    session: &SessionRecord,
+) -> ApiResult<()> {
     db.update(|s| {
+        if !is_live(s, &session.token_hash, clock.now()) {
+            return Err(ApiError::Unauthorized);
+        }
         if s.passkeys.iter().any(|p| p.passkey.cred_id() == record.passkey.cred_id()) {
             return Err(ApiError::Conflict("this passkey is already registered".into()));
         }
@@ -94,10 +108,7 @@ pub fn session(db: &Db, token_hash: &str) -> Option<SessionRecord> {
 
 /// Checks the cached state, then the store, since another replica may have opened it.
 pub async fn session_is_live(db: &Db, clock: &SharedClock, token_hash: &str) -> bool {
-    let found = |s: &State| {
-        let t = clock.now();
-        s.sessions.iter().any(|x| x.token_hash == token_hash && x.expires_at > t)
-    };
+    let found = |s: &State| is_live(s, token_hash, clock.now());
     if found(db.read().as_ref()) {
         return true;
     }

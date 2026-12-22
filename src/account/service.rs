@@ -93,8 +93,8 @@ fn refused(err: kagi::Error) -> ApiError {
 }
 
 impl App {
-    pub(super) const fn passkeys(&self, added_by: Option<Uuid>) -> Passkeys<'_> {
-        Passkeys { app: self, added_by }
+    pub(super) const fn passkeys<'a>(&'a self, session: Option<&'a SessionRecord>) -> Passkeys<'a> {
+        Passkeys { app: self, session }
     }
 
     pub fn setup_required(&self) -> bool {
@@ -221,7 +221,7 @@ impl App {
         }
         let session = self.signed_in(session).await?;
         self.require_step_up(&session)?;
-        let store = self.passkeys(session.passkey_id);
+        let store = self.passkeys(Some(&session));
         let registered = self
             .auth
             .kagi

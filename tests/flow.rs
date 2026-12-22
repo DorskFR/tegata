@@ -1651,9 +1651,11 @@ async fn refused_sign_ins_and_registrations_set_no_cookie() {
 enum Deleted {
     BeforeTheWrite,
     AfterTheWrite,
+    BeforeASecondIsAdded,
 }
 
-/// Another replica deletes the passkey around the write that notes its first use.
+/// Another replica deletes the passkeys around the write that notes the first use of one, or
+/// just before the write that adds a second.
 #[derive(Default)]
 struct RacingStore {
     inner: tegata::store::MemoryStore,
@@ -1682,8 +1684,12 @@ impl tegata::store::Store for RacingStore {
         version: Option<u64>,
     ) -> Result<u64, tegata::store::SaveError> {
         let used = state.passkeys.iter().any(|p| p.last_used_at.is_some());
-        let race = if used { self.race.lock().unwrap().take() } else { None };
-        if matches!(race, Some(Deleted::BeforeTheWrite)) {
+        let second = state.passkeys.len() == 2;
+        let race = self.race.lock().unwrap().take_if(|race| match race {
+            Deleted::BeforeTheWrite | Deleted::AfterTheWrite => used,
+            Deleted::BeforeASecondIsAdded => second,
+        });
+        if matches!(race, Some(Deleted::BeforeTheWrite | Deleted::BeforeASecondIsAdded)) {
             self.delete_passkeys().await;
         }
         let saved = self.inner.save(state, version).await;
@@ -1721,5 +1727,33 @@ async fn a_passkey_deleted_during_its_sign_in_leaves_no_session() {
         } else {
             assert!(!headers.contains_key(header::SET_COOKIE));
         }
+    }
+}
+
+#[tokio::test]
+async fn a_passkey_cannot_be_added_once_its_session_has_ended() {
+    for deleted in [None, Some(Deleted::BeforeASecondIsAdded)] {
+        let racing = Arc::new(RacingStore::default());
+        let store: Arc<dyn tegata::store::Store> = racing.clone();
+        let h = replica(&store).await;
+        let setup = start_setup(&h, &mut SoftKey::new(1)).await;
+        let session = cookie_of(&finish_setup(&h, setup).await.2, "tegata_session");
+        let body = Some(json!({ "name": "second" }));
+        let (status, options, headers) =
+            h.browser("203.0.113.1", &session, "POST", "/api/auth/register/start", body).await;
+        assert_eq!(status, StatusCode::OK, "{options}");
+        let cookies = format!("{session}; {}", challenge_cookie(&headers));
+        let answer = Some(json!({ "credential": SoftKey::new(2).register(&options) }));
+
+        *racing.race.lock().unwrap() = deleted;
+        let (status, body, _) =
+            h.browser("203.0.113.1", &cookies, "POST", "/api/auth/register/finish", answer).await;
+        assert!(racing.race.lock().unwrap().is_none(), "the race never happened");
+        let kept = store.load().await.unwrap().0.passkeys.len();
+        let expected = match deleted {
+            None => (StatusCode::NO_CONTENT, 2),
+            Some(_) => (StatusCode::UNAUTHORIZED, 0),
+        };
+        assert_eq!((status, kept), expected, "{deleted:?}: {body}");
     }
 }
