@@ -2,12 +2,13 @@
 
 :root {
 	--content-max: 64rem;
+	--brand-size: 1.5rem;
 }
 
 .page {
 	display: flex;
 	flex-direction: column;
-	gap: var(--sp-5);
+	gap: var(--sp-4);
 	padding-block: var(--sp-4) var(--sp-8);
 }
 
@@ -22,8 +23,8 @@
 }
 
 .brand img {
-	width: 1.5rem;
-	height: 1.5rem;
+	width: var(--brand-size);
+	height: var(--brand-size);
 }
 
 .center-card {
@@ -32,7 +33,7 @@
 	margin: var(--sp-8) auto 0;
 }
 
-@media (max-width: 30rem) {
+@media (max-width: 39.999rem) {
 	.center-card {
 		margin-top: var(--sp-4);
 	}

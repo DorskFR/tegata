@@ -202,7 +202,6 @@
 				<div class="bulk-actions">
 					<Button
 						size="sm"
-						variant="primary"
 						onclick={() => openAccess(apps?.filter((a) => selected.includes(a.host)) ?? [])}
 					>
 						{m.apps_edit_access()}
@@ -326,11 +325,6 @@
 />
 
 <style>
-	.page {
-		display: flex;
-		flex-direction: column;
-		gap: var(--sp-4);
-	}
 	.head {
 		display: flex;
 		justify-content: space-between;
@@ -385,7 +379,7 @@
 	.cell {
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
+		gap: var(--sp-0-5);
 		min-width: 0;
 	}
 	.host {

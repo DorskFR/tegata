@@ -114,11 +114,12 @@
 	.body {
 		display: grid;
 		grid-template-columns: minmax(0, 16rem) 1fr;
-		gap: var(--sp-5);
+		gap: var(--sp-4);
 		align-items: start;
 	}
 	.qr-wrap {
 		padding: var(--sp-2);
+		/* tsumikit-lint-ignore no-raw-color -- quiet zone of the QR code */
 		background: #fff;
 		border-radius: var(--r-md);
 	}
@@ -146,6 +147,7 @@
 	.password {
 		flex: 1 1 auto;
 		min-width: 0;
+		/* tsumikit-lint-ignore no-raw-font -- a generated password is copied by hand */
 		font-family: var(--font-mono);
 		font-size: var(--fs-xl);
 		font-weight: 600;

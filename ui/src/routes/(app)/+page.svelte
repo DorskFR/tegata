@@ -410,7 +410,7 @@
 	.cell {
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
+		gap: var(--sp-0-5);
 		min-width: 0;
 	}
 	.title {
@@ -418,7 +418,7 @@
 	}
 	.groups {
 		list-style: none;
-		margin: 2px 0 0;
+		margin: var(--sp-0-5) 0 0;
 		padding: 0;
 		display: flex;
 		flex-wrap: wrap;

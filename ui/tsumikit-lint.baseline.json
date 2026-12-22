@@ -1,35 +1,4 @@
 {
 	"version": 1,
-	"findings": {
-		"src/app.css": {
-			"breakpoints": 1,
-			"no-deprecated-token": 1
-		},
-		"src/lib/components/EnrollmentPanel.svelte": {
-			"no-deprecated-token": 1,
-			"no-raw-color": 1,
-			"no-raw-font": 1
-		},
-		"src/routes/(app)/+page.svelte": {
-			"spacing-scale": 2
-		},
-		"src/routes/(app)/apps/+page.svelte": {
-			"one-primary": 1,
-			"spacing-scale": 1
-		},
-		"src/routes/+layout.svelte": {
-			"breakpoints": 1,
-			"spacing-scale": 1
-		},
-		"src/routes/enroll/[token]/+page.svelte": {
-			"no-deprecated-token": 2,
-			"spacing-scale": 1
-		},
-		"src/routes/login/+page.svelte": {
-			"no-deprecated-token": 1
-		},
-		"src/routes/setup/+page.svelte": {
-			"no-deprecated-token": 1
-		}
-	}
+	"findings": {}
 }

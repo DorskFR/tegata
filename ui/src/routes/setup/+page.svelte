@@ -74,6 +74,6 @@
 	.col {
 		display: flex;
 		flex-direction: column;
-		gap: var(--sp-5);
+		gap: var(--sp-6);
 	}
 </style>

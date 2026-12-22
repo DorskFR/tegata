@@ -117,9 +117,6 @@
 
 <style>
 	.wrap {
-		display: flex;
-		flex-direction: column;
-		gap: var(--sp-5);
 		max-width: 30rem;
 		margin: var(--sp-6) auto 0;
 		padding-bottom: var(--sp-8);
@@ -127,7 +124,7 @@
 	.col {
 		display: flex;
 		flex-direction: column;
-		gap: var(--sp-5);
+		gap: var(--sp-6);
 	}
 	.actions {
 		display: flex;
@@ -141,7 +138,7 @@
 	}
 	.hints ol {
 		margin: 0;
-		padding-inline-start: 1.25rem;
+		padding-inline-start: var(--sp-6);
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-2);
