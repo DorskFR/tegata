@@ -4,8 +4,7 @@ use std::sync::{Arc, RwLock};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 
-use crate::model::AppRule;
-use crate::rules::normalize_host;
+use crate::apps::{AppRule, normalize_host};
 
 /// Where a service identity may go.
 #[derive(Clone, Debug, PartialEq, Eq)]

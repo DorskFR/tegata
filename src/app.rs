@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
+use crate::apps::{AppRule, clean_groups, normalize_host};
 use crate::auth::Auth;
 use crate::ca::Ca;
 use crate::clock::SharedClock;
@@ -15,8 +16,7 @@ use crate::enroll::{Enrollment, EnrollmentRecord};
 use crate::error::{ApiError, ApiResult};
 use crate::identities::Identities;
 use crate::kube::ConfigMapWriter;
-use crate::model::{AppRule, CertRecord, CertState, Device, DeviceView, RetiredCert, Seen, State};
-use crate::rules::{clean_groups, normalize_host};
+use crate::model::{CertRecord, CertState, Device, DeviceView, RetiredCert, Seen, State};
 use crate::util::Attempts;
 
 pub struct Settings {
