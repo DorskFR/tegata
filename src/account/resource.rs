@@ -18,12 +18,20 @@ pub async fn add_passkey(db: &Db, record: &PasskeyRecord) -> ApiResult<()> {
     .await
 }
 
-pub async fn add_first_passkey(db: &Db, record: &PasskeyRecord) -> ApiResult<()> {
+/// Stores the first passkey with the session it opens.
+pub async fn add_first_passkey(
+    db: &Db,
+    clock: &SharedClock,
+    record: &PasskeyRecord,
+    session: &SessionRecord,
+) -> ApiResult<()> {
     db.update(|s| {
         if !s.passkeys.is_empty() {
             return Err(ApiError::Conflict("setup was already completed".into()));
         }
         s.passkeys.push(record.clone());
+        s.prune(clock.now());
+        s.sessions.push(session.clone());
         Ok(())
     })
     .await
@@ -57,8 +65,14 @@ pub async fn remove_passkey(db: &Db, id: Uuid, keep_last: bool) -> ApiResult<Rem
     .await
 }
 
-/// Notes a sign-in; the passkey's name comes back.
-pub async fn passkey_used(db: &Db, clock: &SharedClock, id: Uuid) -> ApiResult<String> {
+/// Opens the session in the write that finds its passkey, so none outlives a passkey deleted
+/// meanwhile. The passkey's name comes back.
+pub async fn sign_in(
+    db: &Db,
+    clock: &SharedClock,
+    id: Uuid,
+    session: &SessionRecord,
+) -> ApiResult<String> {
     db.update(|s| {
         let record = s
             .passkeys
@@ -66,7 +80,10 @@ pub async fn passkey_used(db: &Db, clock: &SharedClock, id: Uuid) -> ApiResult<S
             .find(|p| p.id == id)
             .ok_or_else(|| ApiError::Forbidden("passkey is not registered".into()))?;
         record.last_used_at = Some(clock.now());
-        Ok(record.name.clone())
+        let name = record.name.clone();
+        s.prune(clock.now());
+        s.sessions.push(session.clone());
+        Ok(name)
     })
     .await
 }
