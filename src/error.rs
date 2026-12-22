@@ -21,6 +21,9 @@ pub enum ApiError {
     /// with `confirm_lockout` to apply it anyway.
     #[error("{0}")]
     LockOut(String),
+    /// The stored state cannot be reached right now.
+    #[error("{0}")]
+    Unavailable(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -40,6 +43,7 @@ impl IntoResponse for ApiError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::LockOut(message) => {
                 return (StatusCode::CONFLICT, Json(json!({ "error": message, "lockout": true })))
                     .into_response();

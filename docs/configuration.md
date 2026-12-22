@@ -53,6 +53,6 @@ flags: `tegata --help` lists them.
 | `TEGATA_EXTRA_CA_FILES` | | Comma-separated PEM files of more CAs to publish alongside tegata's own |
 | `TEGATA_EXTRA_CRL_FILES` | | Comma-separated PEM CRLs to publish, one per extra CA |
 | `TEGATA_AUTHZ_ALLOW_UNKNOWN` | `false` | Let `/authz` accept certificates tegata did not issue, e.g. while migrating from another CA |
-| `TEGATA_MAX_STATE_AGE_SECONDS` | `30` | When the state could not be reloaded for this long, `/authz` answers 503 and `/healthz` on the main port reports not ready. `/healthz` on the authz port stays a liveness check |
+| `TEGATA_MAX_STATE_AGE_SECONDS` | `30` | When the state could not be reloaded for this long, `/authz` and the admin API answer 503 and `/healthz` on the main port reports not ready. `/healthz` on the authz port stays a liveness check |
 | `TEGATA_TRUSTED_HOPS` | `0` | Proxies in front of the gateway that append to `X-Forwarded-For`. The last seen IP is the entry this many places from the end; earlier entries come from the client |
 | `TEGATA_SERVICE_IDENTITIES` | | JSON file of [service identities](deployment.md#service-identities), re-read every 5 seconds |

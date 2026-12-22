@@ -308,7 +308,7 @@ mod tests {
 
         async fn save(&self, state: &State, version: Option<u64>) -> Result<u64, SaveError> {
             let left = |n: u32| n.checked_sub(1);
-            if self.conflicts.fetch_update(Ordering::SeqCst, Ordering::SeqCst, left).is_ok() {
+            if self.conflicts.try_update(Ordering::SeqCst, Ordering::SeqCst, left).is_ok() {
                 let (theirs, current) = self.inner.load().await?;
                 self.inner.save(&theirs, current).await?;
             }

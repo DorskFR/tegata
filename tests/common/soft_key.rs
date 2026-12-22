@@ -3,6 +3,7 @@ pub struct SoftKey {
     key: p256::ecdsa::SigningKey,
     credential: [u8; 16],
     handle: Option<Vec<u8>>,
+    pub counter: u32,
 }
 
 const FLAGS: u8 = 0x01 | 0x04 | 0x08 | 0x10;
@@ -18,15 +19,16 @@ impl SoftKey {
             key: p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap(),
             credential: [seed; 16],
             handle: None,
+            counter: 0,
         }
     }
 
-    fn auth_data(options: &serde_json::Value, flags: u8) -> Vec<u8> {
+    fn auth_data(&self, options: &serde_json::Value, flags: u8) -> Vec<u8> {
         use sha2::Digest;
         let rp = options["rpId"].as_str().or_else(|| options["rp"]["id"].as_str()).unwrap();
         let mut auth = sha2::Sha256::digest(rp.as_bytes()).to_vec();
         auth.push(flags);
-        auth.extend(0u32.to_be_bytes());
+        auth.extend(self.counter.to_be_bytes());
         auth
     }
 
@@ -59,7 +61,7 @@ impl SoftKey {
             .into_iter()
             .collect(),
         );
-        let mut auth = Self::auth_data(options, FLAGS | 0x40);
+        let mut auth = self.auth_data(options, FLAGS | 0x40);
         auth.extend([0; 16]);
         auth.extend(16u16.to_be_bytes());
         auth.extend(self.credential);
@@ -88,7 +90,7 @@ impl SoftKey {
         use p256::ecdsa::signature::Signer;
         use sha2::Digest;
         let options = &options["publicKey"];
-        let auth = Self::auth_data(options, FLAGS);
+        let auth = self.auth_data(options, FLAGS);
         let client = Self::client_data("webauthn.get", options);
         let mut signed = auth.clone();
         signed.extend(sha2::Sha256::digest(&client));

@@ -1,5 +1,5 @@
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use kagi::{
@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::ceremonies::{LIMITS, SharedCeremonies};
 use super::credentials::Passkeys;
+use super::resource::SignIn;
 use super::{PasskeyRecord, PasskeyView, SessionRecord, resource};
 use crate::app::App;
 use crate::clock::SharedClock;
@@ -94,7 +95,7 @@ fn refused(err: kagi::Error) -> ApiError {
 
 impl App {
     pub(super) const fn passkeys<'a>(&'a self, session: Option<&'a SessionRecord>) -> Passkeys<'a> {
-        Passkeys { app: self, session }
+        Passkeys { app: self, session, used: OnceLock::new() }
     }
 
     pub fn setup_required(&self) -> bool {
@@ -126,9 +127,21 @@ impl App {
         self.auth.failures.record(address);
     }
 
+    /// Refused on a state too old to decide on: the session may have ended on another replica.
+    async fn session_is_live(&self, token_hash: &str) -> ApiResult<bool> {
+        let live = resource::session_is_live(&self.db, &self.clock, token_hash).await;
+        if !self.state_is_fresh() {
+            tracing::error!(age = ?self.db.state_age(), "refusing sessions: the state could not be reloaded");
+            return Err(ApiError::Unavailable(
+                "tegata cannot reach its storage right now, try again shortly".into(),
+            ));
+        }
+        Ok(live)
+    }
+
     async fn signed_in(&self, token: Option<&str>) -> ApiResult<SessionRecord> {
         let hash = sha256_hex(token.ok_or(ApiError::Unauthorized)?.as_bytes());
-        if !resource::session_is_live(&self.db, &self.clock, &hash).await {
+        if !self.session_is_live(&hash).await? {
             return Err(ApiError::Unauthorized);
         }
         resource::session(&self.db, &hash).ok_or(ApiError::Unauthorized)
@@ -148,8 +161,8 @@ impl App {
         Proof::RecentSignIn { at, human: true }
     }
 
-    pub async fn session_valid(&self, token: &str) -> bool {
-        resource::session_is_live(&self.db, &self.clock, &sha256_hex(token.as_bytes())).await
+    pub async fn session_valid(&self, token: &str) -> ApiResult<bool> {
+        self.session_is_live(&sha256_hex(token.as_bytes())).await
     }
 
     pub async fn end_session(&self, token: &str) -> ApiResult<()> {
@@ -292,18 +305,27 @@ impl App {
     ) -> ApiResult<String> {
         self.throttle(address)?;
         let ceremony = ceremony.ok_or_else(no_ceremony)?;
+        let store = self.passkeys(None);
         let signed_in = self
             .auth
             .kagi
-            .finish_sign_in(&self.passkeys(None), ceremony, credential)
+            .finish_sign_in(&store, ceremony, credential)
             .await
             .inspect_err(|err| self.count_failure(address, err))
             .map_err(refused)?;
         let id = signed_in.passkey;
         let (token, session) = self.new_session(self.settings.session_hours, Some(id));
-        let name = resource::sign_in(&self.db, &self.clock, id, &session).await?;
-        tracing::info!(passkey = %name, "signed in");
-        Ok(token)
+        match resource::sign_in(&self.db, &self.clock, id, store.used.get(), &session).await? {
+            SignIn::Opened(name) => {
+                tracing::info!(passkey = %name, "signed in");
+                Ok(token)
+            }
+            SignIn::Cloned(name) => {
+                let err = kagi::Error::Cloned { name: Some(name) };
+                self.count_failure(address, &err);
+                Err(refused(err))
+            }
+        }
     }
 
     /// Needs the same recent sign-in as adding one, then ends the sessions it opened.
