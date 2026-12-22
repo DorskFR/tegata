@@ -99,7 +99,9 @@ async fn logout(State(app): State<AppState>, jar: CookieJar) -> ApiResult<impl I
     if let Some(token) = cookies::session(&jar) {
         app.end_session(token).await.map_err(|err| {
             tracing::error!(error = ?err, "ending a session failed");
-            ApiError::Unavailable("signing out failed, you are still signed in: try again".into())
+            ApiError::Unavailable(
+                "signing out failed, you may still be signed in: try again".into(),
+            )
         })?;
     }
     Ok((jar.remove(cookies::no_session()), StatusCode::NO_CONTENT))

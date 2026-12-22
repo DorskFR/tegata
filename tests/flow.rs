@@ -1512,7 +1512,7 @@ async fn a_failed_sign_out_says_so_and_keeps_the_cookie() {
         assert_eq!(status, expected);
         assert_eq!(h.app.db.read().sessions.len(), sessions);
         assert_eq!(headers.contains_key(header::SET_COOKIE), !failing, "{headers:?}");
-        assert_eq!(String::from_utf8(body).unwrap().contains("still signed in"), failing);
+        assert_eq!(String::from_utf8(body).unwrap().contains("may still be signed in"), failing);
     }
 }
 
@@ -1547,6 +1547,11 @@ async fn a_replica_that_cannot_reload_stops_answering() {
         let (status, _, _) = h.call(method, &uri, body, true).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
     }
+    let cookies = format!("{}; tegata_challenge=any", h.cookie);
+    let answer = Some(json!({ "credential": forged_attestation() }));
+    let (status, _, _) =
+        h.browser("203.0.113.1", &cookies, "POST", "/api/auth/register/finish", answer).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "register/finish");
     let (status, _, _) = h.call("GET", "/api/session", None, false).await;
     assert_eq!(status, StatusCode::OK, "nothing to decide without a cookie");
 
@@ -1763,10 +1768,12 @@ enum Deleted {
     AfterTheWrite,
     BeforeASecondIsAdded,
     SessionsBeforeARemoval,
+    HigherCounterBeforeTheWrite,
 }
 
 /// Another replica deletes the passkeys around the write that notes the first use of one, or
-/// just before the write that adds a second; or it ends all sessions before one is removed.
+/// just before the write that adds a second; or it ends all sessions before one is removed,
+/// or stores a higher counter just before a sign-in is stored.
 #[derive(Default)]
 struct RacingStore {
     inner: tegata::store::MemoryStore,
@@ -1797,7 +1804,9 @@ impl tegata::store::Store for RacingStore {
         let used = state.passkeys.iter().any(|p| p.last_used_at.is_some());
         let second = state.passkeys.len() == 2;
         let race = self.race.lock().unwrap().take_if(|race| match race {
-            Deleted::BeforeTheWrite | Deleted::AfterTheWrite => used,
+            Deleted::BeforeTheWrite
+            | Deleted::AfterTheWrite
+            | Deleted::HigherCounterBeforeTheWrite => used,
             Deleted::BeforeASecondIsAdded => second,
             Deleted::SessionsBeforeARemoval => state.passkeys.len() == 1,
         });
@@ -1807,6 +1816,13 @@ impl tegata::store::Store for RacingStore {
         if matches!(race, Some(Deleted::SessionsBeforeARemoval)) {
             let (mut state, version) = self.inner.load().await?;
             state.sessions.clear();
+            self.inner.save(&state, version).await?;
+        }
+        if matches!(race, Some(Deleted::HigherCounterBeforeTheWrite)) {
+            let (mut state, version) = self.inner.load().await?;
+            let mut passkey = serde_json::to_value(&state.passkeys[0].passkey).unwrap();
+            passkey["cred"]["counter"] = 9.into();
+            state.passkeys[0].passkey = serde_json::from_value(passkey).unwrap();
             self.inner.save(&state, version).await?;
         }
         let saved = self.inner.save(state, version).await;
@@ -1844,6 +1860,45 @@ async fn a_passkey_deleted_during_its_sign_in_leaves_no_session() {
         } else {
             assert!(!headers.contains_key(header::SET_COOKIE));
         }
+    }
+}
+
+#[tokio::test]
+async fn a_higher_counter_stored_during_the_sign_in_refuses_it() {
+    let racing = Arc::new(RacingStore::default());
+    let store: Arc<dyn tegata::store::Store> = racing.clone();
+    let h = replica(&store).await;
+    let mut key = SoftKey::new(1);
+    let setup = start_setup(&h, &mut key).await;
+    assert_eq!(finish_setup(&h, setup).await.0, StatusCode::NO_CONTENT);
+    key.counter = 5;
+    *racing.race.lock().unwrap() = Some(Deleted::HigherCounterBeforeTheWrite);
+    let (status, body, headers) = sign_in(&h, &key).await;
+    assert!(racing.race.lock().unwrap().is_none(), "the race never happened");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    let (state, _) = store.load().await.unwrap();
+    let passkey = serde_json::to_value(&state.passkeys[0].passkey).unwrap();
+    assert_eq!((state.sessions.len(), &passkey["cred"]["counter"]), (1, &json!(9)));
+    key.counter = 10;
+    assert_eq!(sign_in(&h, &key).await.0, StatusCode::NO_CONTENT, "a retry works");
+}
+
+#[tokio::test]
+async fn a_sign_in_that_changes_only_the_backup_state_stores_it() {
+    let store: Arc<dyn tegata::store::Store> = Arc::new(tegata::store::MemoryStore::default());
+    let h = replica(&store).await;
+    let mut key = SoftKey::new(1);
+    key.backed_up = false;
+    let setup = start_setup(&h, &mut key).await;
+    assert_eq!(finish_setup(&h, setup).await.0, StatusCode::NO_CONTENT);
+    for backed_up in [false, true] {
+        key.backed_up = backed_up;
+        let (status, body, _) = sign_in(&h, &key).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        let (state, _) = store.load().await.unwrap();
+        let passkey = serde_json::to_value(&state.passkeys[0].passkey).unwrap();
+        assert_eq!(passkey["cred"]["backup_state"], backed_up);
     }
 }
 

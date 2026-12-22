@@ -4,9 +4,11 @@ pub struct SoftKey {
     credential: [u8; 16],
     handle: Option<Vec<u8>>,
     pub counter: u32,
+    pub backed_up: bool,
 }
 
-const FLAGS: u8 = 0x01 | 0x04 | 0x08 | 0x10;
+const FLAGS: u8 = 0x01 | 0x04 | 0x08;
+const BACKED_UP: u8 = 0x10;
 
 fn b64(bytes: &[u8]) -> String {
     use base64::Engine;
@@ -20,6 +22,7 @@ impl SoftKey {
             credential: [seed; 16],
             handle: None,
             counter: 0,
+            backed_up: true,
         }
     }
 
@@ -27,7 +30,7 @@ impl SoftKey {
         use sha2::Digest;
         let rp = options["rpId"].as_str().or_else(|| options["rp"]["id"].as_str()).unwrap();
         let mut auth = sha2::Sha256::digest(rp.as_bytes()).to_vec();
-        auth.push(flags);
+        auth.push(if self.backed_up { flags | BACKED_UP } else { flags });
         auth.extend(self.counter.to_be_bytes());
         auth
     }
