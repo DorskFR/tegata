@@ -837,7 +837,7 @@ async fn wrong_methods_on_enrollment_links_do_not_use_up_the_limit() {
 }
 
 #[tokio::test]
-async fn device_app_and_group_routes_need_a_session() {
+async fn admin_routes_need_a_session() {
     let h = harness().await;
     let id = uuid::Uuid::new_v4();
     let groups = json!({ "groups": [] });
@@ -849,6 +849,9 @@ async fn device_app_and_group_routes_need_a_session() {
         ("POST", format!("/api/devices/{id}/rotate"), Some(json!({}))),
         ("POST", format!("/api/devices/{id}/enrollment"), None),
         ("POST", format!("/api/devices/{id}/revoke"), None),
+        ("GET", "/api/config".to_owned(), None),
+        ("GET", "/api/passkeys".to_owned(), None),
+        ("DELETE", format!("/api/passkeys/{id}"), None),
         ("GET", "/api/groups".to_owned(), None),
         ("GET", "/api/apps".to_owned(), None),
         ("POST", "/api/apps".to_owned(), Some(json!({ "host": "app.test" }))),
@@ -1017,8 +1020,8 @@ async fn failed_ca_revocations_keep_the_bundle_and_are_retried() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
-fn passkey(name: &str) -> tegata::model::PasskeyRecord {
-    tegata::model::PasskeyRecord {
+fn passkey(name: &str) -> tegata::account::PasskeyRecord {
+    tegata::account::PasskeyRecord {
         id: uuid::Uuid::new_v4(),
         name: name.into(),
         created_at: time::OffsetDateTime::now_utc(),
@@ -1032,12 +1035,13 @@ fn passkey(name: &str) -> tegata::model::PasskeyRecord {
 async fn deleting_a_passkey_ends_the_sessions_it_opened() {
     let h = harness().await;
     let (lost, kept) = (passkey("lost"), passkey("kept"));
-    let session = |token: &str, by: &tegata::model::PasskeyRecord| tegata::model::SessionRecord {
-        token_hash: tegata::util::sha256_hex(token.as_bytes()),
-        expires_at: h.app.clock.now() + time::Duration::hours(1),
-        passkey_id: Some(by.id),
-        authenticated_at: Some(h.app.clock.now()),
-    };
+    let session =
+        |token: &str, by: &tegata::account::PasskeyRecord| tegata::account::SessionRecord {
+            token_hash: tegata::util::sha256_hex(token.as_bytes()),
+            expires_at: h.app.clock.now() + time::Duration::hours(1),
+            passkey_id: Some(by.id),
+            authenticated_at: Some(h.app.clock.now()),
+        };
     let records = [session("thief", &lost), session("owner", &kept)];
     h.app
         .db
@@ -1099,7 +1103,7 @@ fn forged_attestation() -> Value {
     })
 }
 
-async fn with_passkey(h: &Harness, key: &tegata::model::PasskeyRecord) {
+async fn with_passkey(h: &Harness, key: &tegata::account::PasskeyRecord) {
     h.app
         .db
         .update(|s| {
@@ -1144,6 +1148,23 @@ async fn the_cookies_keep_their_names_and_attributes() {
         h.browser("203.0.113.1", &h.cookie, "POST", "/api/auth/logout", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(cookies(&ended), ["tegata_session=; Max-Age=0; Path=/"]);
+}
+
+#[tokio::test]
+async fn the_passkey_list_keeps_its_shape() {
+    let h = harness().await;
+    let mut key = passkey("key");
+    key.created_at = time::OffsetDateTime::UNIX_EPOCH;
+    key.last_used_at = None;
+    with_passkey(&h, &key).await;
+    let (_, list) = h.json("GET", "/api/passkeys", None).await;
+    let shown = json!({
+        "id": key.id,
+        "name": "key",
+        "created_at": "1970-01-01T00:00:00Z",
+        "last_used_at": null
+    });
+    assert_eq!(list, json!([shown]));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1216,6 +1237,15 @@ async fn rejected_sign_ins_throttle_only_their_address() {
         .browser(attacker, &spare, "POST", "/api/auth/login/finish", Some(forged_assertion()))
         .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "a ceremony opened earlier is throttled too");
+    let finish = async |address: &str| {
+        h.browser(address, "", "POST", "/api/auth/login/finish", Some(forged_assertion())).await.0
+    };
+    assert_eq!(
+        finish(attacker).await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "throttled before the cookie"
+    );
+    assert_eq!(finish("203.0.113.5").await, StatusCode::BAD_REQUEST, "no ceremony cookie");
     let (status, _, _) = h.browser("203.0.113.5", "", "POST", "/api/auth/login/start", None).await;
     assert_eq!(status, StatusCode::OK, "the admin's address is not throttled");
 }
@@ -1301,7 +1331,7 @@ async fn a_registration_finishes_only_while_the_sign_in_is_recent() {
 async fn removing_a_passkey_needs_a_recent_sign_in() {
     let h = harness().await;
     let (kept, target) = (passkey("kept"), passkey("target"));
-    let stale = tegata::model::SessionRecord {
+    let stale = tegata::account::SessionRecord {
         token_hash: tegata::util::sha256_hex(b"stale"),
         expires_at: h.app.clock.now() + time::Duration::hours(1),
         passkey_id: Some(kept.id),
@@ -1371,7 +1401,7 @@ async fn the_setup_token_cannot_be_empty_and_is_never_logged() {
 async fn adding_a_passkey_needs_a_recent_sign_in() {
     let h = harness().await;
     let key = passkey("key");
-    let stale = tegata::model::SessionRecord {
+    let stale = tegata::account::SessionRecord {
         token_hash: tegata::util::sha256_hex(b"stale"),
         expires_at: h.app.clock.now() + time::Duration::hours(1),
         passkey_id: Some(key.id),

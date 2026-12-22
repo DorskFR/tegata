@@ -5,8 +5,8 @@ use time::{Duration, OffsetDateTime};
 use tokio::sync::Mutex;
 use url::Url;
 
+use crate::account::Auth;
 use crate::apps::{AppRule, normalize_host};
-use crate::auth::Auth;
 use crate::ca::Ca;
 use crate::clock::SharedClock;
 use crate::db::Db;

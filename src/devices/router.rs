@@ -6,9 +6,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::account::Admin;
 use crate::app::AppState;
 use crate::apps::Caller;
-use crate::auth::Admin;
 use crate::error::ApiResult;
 
 pub fn api() -> Router<AppState> {
