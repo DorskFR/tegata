@@ -42,9 +42,8 @@ pub fn normalize_serial(serial: &str) -> String {
     hex::decode(&padded).map(|b| format_serial(&b)).unwrap_or(padded)
 }
 
-/// Failed sign-in and setup attempts per client network, in fixed windows. Each address only
-/// ever blocks itself.
-pub struct Failures {
+/// Attempts per client network, in fixed windows. Each address only ever blocks itself.
+pub struct Attempts {
     max: u32,
     window: Duration,
     tracked: usize,
@@ -52,7 +51,7 @@ pub struct Failures {
     seen: Mutex<HashMap<Option<IpAddr>, (OffsetDateTime, u32)>>,
 }
 
-impl Failures {
+impl Attempts {
     pub fn new(clock: SharedClock) -> Self {
         Self::with_limits(clock, 10, Duration::minutes(15), 10_000)
     }
@@ -77,13 +76,21 @@ impl Failures {
     }
 
     pub fn record(&self, address: Option<IpAddr>) {
+        self.hit(address);
+    }
+
+    /// Counts an attempt and says whether it is within the limit. With too many addresses
+    /// tracked, a new one is let through uncounted.
+    pub fn hit(&self, address: Option<IpAddr>) -> bool {
         let address = address.map(kagi::network);
         let mut seen = self.seen();
         seen.retain(|_, (since, _)| self.live(*since));
         if seen.len() >= self.tracked && !seen.contains_key(&address) {
-            return;
+            return true;
         }
-        seen.entry(address).or_insert_with(|| (self.clock.now(), 0)).1 += 1;
+        let count = &mut seen.entry(address).or_insert_with(|| (self.clock.now(), 0)).1;
+        *count = count.saturating_add(1);
+        *count <= self.max
     }
 }
 
@@ -126,17 +133,17 @@ mod tests {
     }
 
     #[test]
-    fn failures_block_an_address_until_the_window_passes() {
+    fn attempts_block_an_address_until_the_window_passes() {
         let clock = crate::clock::FakeClock::starting_now();
-        let failures = Failures::with_limits(clock.clone(), 2, Duration::minutes(15), 10);
+        let attempts = Attempts::with_limits(clock.clone(), 2, Duration::minutes(15), 10);
         let (a, b) = (Some(IpAddr::from([192, 0, 2, 1])), Some(IpAddr::from([198, 51, 100, 1])));
-        failures.record(a);
-        assert!(!failures.blocked(a));
-        failures.record(a);
-        assert!(failures.blocked(a));
-        assert!(!failures.blocked(b), "an address only blocks itself");
+        attempts.record(a);
+        assert!(!attempts.blocked(a));
+        attempts.record(a);
+        assert!(attempts.blocked(a));
+        assert!(!attempts.blocked(b), "an address only blocks itself");
         clock.advance(Duration::minutes(15));
-        assert!(!failures.blocked(a));
+        assert!(!attempts.blocked(a));
     }
 
     #[test]

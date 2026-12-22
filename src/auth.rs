@@ -22,7 +22,7 @@ use crate::clock::SharedClock;
 use crate::db::Db;
 use crate::error::{ApiError, ApiResult};
 use crate::model::{PasskeyRecord, SessionRecord};
-use crate::util::{Failures, random_token, sha256_hex};
+use crate::util::{Attempts, random_token, sha256_hex};
 
 pub const SESSION_COOKIE: &str = "tegata_session";
 const CHALLENGE_COOKIE: &str = "tegata_challenge";
@@ -36,7 +36,7 @@ const SETUP: &str = "setup";
 pub struct Auth {
     kagi: Kagi<(), SharedCeremonies>,
     user_id: Uuid,
-    pub(crate) failures: Failures,
+    pub(crate) failures: Attempts,
 }
 
 impl Auth {
@@ -52,7 +52,7 @@ impl Auth {
         Ok(Self {
             kagi: Kagi::new(settings, SharedCeremonies::new(db, LIMITS, clock.clone()))?,
             user_id: Uuid::new_v5(&Uuid::NAMESPACE_URL, public_url.as_str().as_bytes()),
-            failures: Failures::new(clock),
+            failures: Attempts::new(clock),
         })
     }
 }
