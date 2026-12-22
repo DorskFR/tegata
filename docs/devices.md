@@ -33,6 +33,10 @@ Revoked certificates go on the CRL, published with the CA to the ConfigMap named
 (Envoy `ext_authz`) rejects them immediately and records last seen; see
 [deployment.md](deployment.md#envoy-gateway).
 
+When the CA does not confirm a revocation, the certificate is not on the CRL yet: gateways that
+only check the CRL still accept it. The device shows "CA confirmation pending", tegata retries
+every minute, and the device cannot be deleted until the CA confirms.
+
 ## Name
 
 *Tegata* (手形) were the passes travellers showed at Edo-period checkpoints.

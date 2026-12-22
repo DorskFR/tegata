@@ -19,7 +19,7 @@
 	import GroupsDialog from '#lib/components/GroupsDialog.svelte';
 	import LockoutConfirm from '#lib/components/LockoutConfirm.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
-	import { revocationPending } from '#lib/devices';
+	import { revocationPending, revokedToast } from '#lib/devices';
 	import { formatDate, relativeTime, shortFingerprint } from '#lib/format';
 	import { m } from '#paraglide/messages.js';
 
@@ -146,12 +146,8 @@
 		confirmBusy = true;
 		try {
 			if (kind === 'revoke') {
-				const revoked = await api.devices.revoke(device.id);
-				if (revocationPending(revoked)) {
-					toasts.info(m.devices_revoked_pending({ name: device.name }), 10000);
-				} else {
-					toasts.ok(m.devices_revoked({ name: device.name }));
-				}
+				const { message, tone } = revokedToast(await api.devices.revoke(device.id));
+				toasts.show(message, { tone, duration: tone === 'warn' ? 10000 : undefined });
 			} else {
 				await api.devices.remove(device.id);
 				toasts.ok(m.devices_deleted({ name: device.name }));

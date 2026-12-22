@@ -55,7 +55,7 @@ type Passkey = { id: string; name: string; created_at: string; last_used_at: str
 | POST | `/api/devices/{id}/rotate` | `{ "validity_days"?: number }` | `Created` |
 | POST | `/api/devices/{id}/enrollment` | | `Created` (new link + password for a still-pending cert) |
 | POST | `/api/devices/{id}/revoke` | | `Device` |
-| DELETE | `/api/devices/{id}` | | `204` (only when nothing is active or pending) |
+| DELETE | `/api/devices/{id}` | | `204`; `409` while a cert is active or pending, or while `revocation_pending` |
 | GET | `/api/config` | | `Config` |
 
 ```ts
@@ -70,6 +70,7 @@ type Cert = {
   enrolled_at: string | null;
   revoked_at: string | null;
   enrollment_expires_at: string | null;
+  revocation_pending: boolean;  // revoked, but the CA has not confirmed it: not on the CRL yet
 };
 type Device = {
   id: string;
