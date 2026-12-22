@@ -93,8 +93,8 @@ fn refused(err: kagi::Error) -> ApiError {
 }
 
 impl App {
-    pub(super) const fn passkeys(&self, added_by: Option<Uuid>) -> Passkeys<'_> {
-        Passkeys { app: self, added_by }
+    pub(super) const fn passkeys<'a>(&'a self, session: Option<&'a SessionRecord>) -> Passkeys<'a> {
+        Passkeys { app: self, session }
     }
 
     pub fn setup_required(&self) -> bool {
@@ -159,10 +159,12 @@ impl App {
     /// Opens a session without a passkey ceremony; for tests and tooling, never routed.
     #[doc(hidden)]
     pub async fn open_session(&self, hours: u32) -> ApiResult<String> {
-        self.new_session(hours, None).await
+        let (token, record) = self.new_session(hours, None);
+        resource::add_session(&self.db, &self.clock, &record).await?;
+        Ok(token)
     }
 
-    async fn new_session(&self, hours: u32, passkey_id: Option<Uuid>) -> ApiResult<String> {
+    fn new_session(&self, hours: u32, passkey_id: Option<Uuid>) -> (String, SessionRecord) {
         let token = random_token();
         let record = SessionRecord {
             token_hash: sha256_hex(token.as_bytes()),
@@ -170,8 +172,7 @@ impl App {
             passkey_id,
             authenticated_at: Some(self.clock.now()),
         };
-        resource::add_session(&self.db, &self.clock, &record).await?;
-        Ok(token)
+        (token, record)
     }
 
     /// The ceremony id and the options for the browser.
@@ -220,7 +221,7 @@ impl App {
         }
         let session = self.signed_in(session).await?;
         self.require_step_up(&session)?;
-        let store = self.passkeys(session.passkey_id);
+        let store = self.passkeys(Some(&session));
         let registered = self
             .auth
             .kagi
@@ -258,9 +259,10 @@ impl App {
             added_by: None,
             passkey: enrolment.passkey,
         };
-        resource::add_first_passkey(&self.db, &record).await?;
+        let (token, session) = self.new_session(self.settings.session_hours, Some(id));
+        resource::add_first_passkey(&self.db, &self.clock, &record, &session).await?;
         tracing::info!(%name, "first passkey registered");
-        self.new_session(self.settings.session_hours, Some(id)).await
+        Ok(token)
     }
 
     /// The ceremony id and the options for the browser.
@@ -298,9 +300,10 @@ impl App {
             .inspect_err(|err| self.count_failure(address, err))
             .map_err(refused)?;
         let id = signed_in.passkey;
-        let name = resource::passkey_used(&self.db, &self.clock, id).await?;
+        let (token, session) = self.new_session(self.settings.session_hours, Some(id));
+        let name = resource::sign_in(&self.db, &self.clock, id, &session).await?;
         tracing::info!(passkey = %name, "signed in");
-        self.new_session(self.settings.session_hours, Some(id)).await
+        Ok(token)
     }
 
     /// Needs the same recent sign-in as adding one, then ends the sessions it opened.

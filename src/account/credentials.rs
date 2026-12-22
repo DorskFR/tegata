@@ -3,14 +3,15 @@ use std::future::{Future, ready};
 use kagi::{CredentialStore, Passkey, Removal, Stored, StoredPasskey};
 use uuid::Uuid;
 
-use super::{PasskeyRecord, resource};
+use super::{PasskeyRecord, SessionRecord, resource};
 use crate::app::App;
 use crate::error::{ApiError, ApiResult};
 
 /// The admin's passkeys in the shared state, as kagi sees them.
 pub struct Passkeys<'a> {
     pub app: &'a App,
-    pub added_by: Option<Uuid>,
+    /// Whose passkeys may be added to; nothing can be added without one.
+    pub session: Option<&'a SessionRecord>,
 }
 
 fn stored(record: &PasskeyRecord) -> Stored<Passkeys<'_>> {
@@ -40,16 +41,17 @@ impl CredentialStore for Passkeys<'_> {
     }
 
     async fn add(&self, (): &(), passkey: &Passkey, label: &str) -> ApiResult<Uuid> {
+        let session = self.session.ok_or(ApiError::Unauthorized)?;
         let id = Uuid::new_v4();
         let record = PasskeyRecord {
             id,
             name: label.to_owned(),
             created_at: self.app.clock.now(),
             last_used_at: None,
-            added_by: self.added_by,
+            added_by: session.passkey_id,
             passkey: passkey.clone(),
         };
-        resource::add_passkey(&self.app.db, &record).await?;
+        resource::add_passkey(&self.app.db, &self.app.clock, &record, session).await?;
         Ok(id)
     }
 
@@ -91,7 +93,9 @@ mod tests {
             "setup",
         ]);
         let app = cli.build().await.unwrap();
-        let store = app.passkeys(None);
+        app.open_session(1).await.unwrap();
+        let session = app.db.read().sessions[0].clone();
+        let store = app.passkeys(Some(&session));
         let fixture: Passkey =
             serde_json::from_str(include_str!("../../tests/fixtures/passkey.json")).unwrap();
         let id = store.add(&(), &with_counter(&fixture, 10), "key").await.unwrap();
