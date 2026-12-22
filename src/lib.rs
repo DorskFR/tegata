@@ -1,10 +1,9 @@
+pub mod account;
 pub mod api;
 pub mod app;
 pub mod apps;
-pub mod auth;
 pub mod authz;
 pub mod ca;
-pub mod ceremonies;
 pub mod clock;
 pub mod config;
 pub mod db;
@@ -26,7 +25,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, delete, get, post};
+use axum::routing::{any, get};
 
 pub use crate::app::{App, AppState};
 use crate::error::ApiError;
@@ -39,15 +38,8 @@ pub fn router(app: AppState) -> Router {
     ))
     .unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
     let api = Router::new()
-        .route("/session", get(api::session))
+        .merge(account::router::api())
         .route("/config", get(api::config))
-        .route("/auth/register/start", post(api::register_start))
-        .route("/auth/register/finish", post(api::register_finish))
-        .route("/auth/login/start", post(api::login_start))
-        .route("/auth/login/finish", post(api::login_finish))
-        .route("/auth/logout", post(api::logout))
-        .route("/passkeys", get(api::passkeys))
-        .route("/passkeys/{id}", delete(api::delete_passkey))
         .merge(devices::router::api())
         .merge(apps::router::api())
         .merge(enroll::router::api(&app))

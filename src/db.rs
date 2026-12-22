@@ -165,7 +165,7 @@ mod tests {
         let store = Arc::new(CountingStore::default());
         let db = Arc::new(Db::open(store.clone()).await.unwrap());
         let mut state = State::default();
-        state.sessions.push(crate::model::SessionRecord {
+        state.sessions.push(crate::account::SessionRecord {
             token_hash: "x".into(),
             expires_at: time::OffsetDateTime::now_utc(),
             passkey_id: None,
@@ -224,8 +224,8 @@ mod tests {
         }
     }
 
-    fn session(hash: &str) -> crate::model::SessionRecord {
-        crate::model::SessionRecord {
+    fn session(hash: &str) -> crate::account::SessionRecord {
+        crate::account::SessionRecord {
             token_hash: hash.into(),
             expires_at: time::OffsetDateTime::now_utc() + time::Duration::hours(1),
             passkey_id: None,

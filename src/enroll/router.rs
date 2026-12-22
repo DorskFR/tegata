@@ -7,8 +7,8 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 use super::Download;
+use crate::account::ClientAddress;
 use crate::app::AppState;
-use crate::auth::ClientAddress;
 use crate::error::{ApiError, ApiResult};
 
 pub fn api(app: &AppState) -> Router<AppState> {

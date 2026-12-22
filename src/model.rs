@@ -1,8 +1,7 @@
-use kagi::Passkey;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use uuid::Uuid;
 
+use crate::account::{CeremonyRecord, PasskeyRecord, SessionRecord};
 use crate::apps::{AppRule, EVERYONE};
 use crate::devices::{Device, RetiredCert};
 use crate::enroll::EnrollmentRecord;
@@ -23,7 +22,7 @@ pub struct State {
     #[serde(default)]
     pub retired: Vec<RetiredCert>,
     #[serde(default)]
-    pub ceremonies: Vec<crate::ceremonies::CeremonyRecord>,
+    pub ceremonies: Vec<CeremonyRecord>,
     #[serde(default)]
     pub default_deny: bool,
 }
@@ -72,34 +71,10 @@ impl State {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SessionRecord {
-    pub token_hash: String,
-    #[serde(with = "time::serde::rfc3339")]
-    pub expires_at: OffsetDateTime,
-    /// The passkey that signed in; deleting it ends the session.
-    #[serde(default)]
-    pub passkey_id: Option<Uuid>,
-    #[serde(with = "time::serde::rfc3339::option", default)]
-    pub authenticated_at: Option<OffsetDateTime>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PasskeyRecord {
-    pub id: Uuid,
-    pub name: String,
-    #[serde(with = "time::serde::rfc3339")]
-    pub created_at: OffsetDateTime,
-    #[serde(with = "time::serde::rfc3339::option", default)]
-    pub last_used_at: Option<OffsetDateTime>,
-    /// The passkey whose session added this one.
-    #[serde(default)]
-    pub added_by: Option<Uuid>,
-    pub passkey: Passkey,
-}
-
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::*;
 
     #[test]

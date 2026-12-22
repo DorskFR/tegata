@@ -1,0 +1,115 @@
+use std::future::{Future, ready};
+
+use kagi::{CredentialStore, Passkey, Removal, Stored, StoredPasskey};
+use uuid::Uuid;
+
+use super::{PasskeyRecord, resource};
+use crate::app::App;
+use crate::error::{ApiError, ApiResult};
+
+/// The admin's passkeys in the shared state, as kagi sees them.
+pub struct Passkeys<'a> {
+    pub app: &'a App,
+    pub added_by: Option<Uuid>,
+}
+
+fn stored(record: &PasskeyRecord) -> Stored<Passkeys<'_>> {
+    StoredPasskey { id: record.id, user: (), passkey: record.passkey.clone() }
+}
+
+impl CredentialStore for Passkeys<'_> {
+    type User = ();
+    type PasskeyId = Uuid;
+    type Error = ApiError;
+
+    fn user_handle(&self, (): &()) -> Uuid {
+        self.app.auth.user_id
+    }
+
+    fn passkeys(&self, (): &()) -> impl Future<Output = ApiResult<Vec<Stored<Self>>>> + Send {
+        ready(Ok(self.app.db.read().passkeys.iter().map(stored).collect()))
+    }
+
+    fn find(
+        &self,
+        credential_id: &[u8],
+    ) -> impl Future<Output = ApiResult<Option<Stored<Self>>>> + Send {
+        let state = self.app.db.read();
+        let found = state.passkeys.iter().find(|p| p.passkey.cred_id().as_slice() == credential_id);
+        ready(Ok(found.map(stored)))
+    }
+
+    async fn add(&self, (): &(), passkey: &Passkey, label: &str) -> ApiResult<Uuid> {
+        let id = Uuid::new_v4();
+        let record = PasskeyRecord {
+            id,
+            name: label.to_owned(),
+            created_at: self.app.clock.now(),
+            last_used_at: None,
+            added_by: self.added_by,
+            passkey: passkey.clone(),
+        };
+        resource::add_passkey(&self.app.db, &record).await?;
+        Ok(id)
+    }
+
+    async fn update(&self, id: &Uuid, passkey: &Passkey) -> ApiResult<()> {
+        resource::update_passkey(&self.app.db, *id, passkey).await
+    }
+
+    async fn remove(&self, (): &(), id: &Uuid, keep_last: bool) -> ApiResult<Removal> {
+        resource::remove_passkey(&self.app.db, *id, keep_last).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::super::cookies;
+    use super::super::resource::counter;
+    use super::*;
+
+    fn with_counter(passkey: &Passkey, counter: u64) -> Passkey {
+        let mut value = serde_json::to_value(passkey).unwrap();
+        value["cred"]["counter"] = counter.into();
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_stored_counter_never_goes_back_and_a_credential_is_stored_once() {
+        let dir = std::env::temp_dir().join(format!("tegata-auth-{}", Uuid::new_v4()));
+        let cli = crate::config::Cli::parse_from([
+            "tegata",
+            "--public-url",
+            "https://tegata.test",
+            "--backend",
+            "memory",
+            "--data-dir",
+            dir.to_str().unwrap(),
+            "--setup-token",
+            "setup",
+        ]);
+        let app = cli.build().await.unwrap();
+        let store = app.passkeys(None);
+        let fixture: Passkey =
+            serde_json::from_str(include_str!("../../tests/fixtures/passkey.json")).unwrap();
+        let id = store.add(&(), &with_counter(&fixture, 10), "key").await.unwrap();
+        let stored = || counter(&app.db.read().passkeys[0].passkey);
+
+        store.update(&id, &with_counter(&fixture, 3)).await.unwrap();
+        assert_eq!(stored(), 10, "a stale replica cannot roll the counter back");
+        store.update(&id, &with_counter(&fixture, 11)).await.unwrap();
+        assert_eq!(stored(), 11);
+
+        assert_eq!(
+            cookies::new_session(&app.settings, "token".into()).to_string(),
+            "tegata_session=token; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=43200"
+        );
+
+        let again = store.add(&(), &fixture, "copy").await;
+        assert!(matches!(again, Err(ApiError::Conflict(_))), "{again:?}");
+        assert_eq!(app.db.read().passkeys.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -1,27 +1,13 @@
 use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::State;
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use axum_extra::extract::CookieJar;
-use kagi::{PublicKeyCredential, RegisterPublicKeyCredential};
-use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
+use crate::account::Admin;
 use crate::app::AppState;
 use crate::apps::{Caller, CallerDevice, caller_device};
-use crate::auth::{Admin, ClientAddress, SESSION_COOKIE, is_signed_in};
 use crate::error::ApiResult;
-
-pub async fn session(State(app): State<AppState>, jar: CookieJar) -> Json<Value> {
-    let setup_required = app.db.read().passkeys.is_empty();
-    Json(json!({
-        "authenticated": is_signed_in(&app, &jar).await,
-        "setup_required": setup_required,
-        "rp_name": app.settings.rp_name,
-        "feedback_url": app.settings.feedback_url,
-    }))
-}
 
 pub async fn config(State(app): State<AppState>, _: Admin, caller: Caller) -> Json<Value> {
     let s = &app.settings;
@@ -45,95 +31,6 @@ pub async fn config(State(app): State<AppState>, _: Admin, caller: Caller) -> Js
         "ca_subject": app.ca.subject(),
         "ca_not_after": app.ca.not_after().format(&time::format_description::well_known::Rfc3339).ok(),
     }))
-}
-
-#[derive(Deserialize)]
-pub struct RegisterStart {
-    name: String,
-    setup_token: Option<String>,
-}
-
-pub async fn register_start(
-    State(app): State<AppState>,
-    ClientAddress(address): ClientAddress,
-    jar: CookieJar,
-    Json(body): Json<RegisterStart>,
-) -> ApiResult<impl IntoResponse> {
-    let (jar, challenge) =
-        app.start_registration(jar, address, &body.name, body.setup_token.as_deref()).await?;
-    Ok((jar, Json(challenge)))
-}
-
-#[derive(Deserialize)]
-pub struct RegisterFinish {
-    credential: RegisterPublicKeyCredential,
-}
-
-pub async fn register_finish(
-    State(app): State<AppState>,
-    ClientAddress(address): ClientAddress,
-    jar: CookieJar,
-    Json(body): Json<RegisterFinish>,
-) -> ApiResult<impl IntoResponse> {
-    let jar = app.finish_registration(jar, address, &body.credential).await?;
-    Ok((jar, StatusCode::NO_CONTENT))
-}
-
-pub async fn login_start(
-    State(app): State<AppState>,
-    ClientAddress(address): ClientAddress,
-    jar: CookieJar,
-) -> ApiResult<impl IntoResponse> {
-    let (jar, challenge) = app.start_login(jar, address).await?;
-    Ok((jar, Json(challenge)))
-}
-
-pub async fn login_finish(
-    State(app): State<AppState>,
-    ClientAddress(address): ClientAddress,
-    jar: CookieJar,
-    Json(credential): Json<PublicKeyCredential>,
-) -> ApiResult<impl IntoResponse> {
-    Ok((app.finish_login(jar, address, &credential).await?, StatusCode::NO_CONTENT))
-}
-
-pub async fn logout(State(app): State<AppState>, jar: CookieJar) -> impl IntoResponse {
-    if let Some(c) = jar.get(SESSION_COOKIE)
-        && let Err(err) = app.end_session(c.value()).await
-    {
-        tracing::warn!(error = ?err, "ending a session failed");
-    }
-    (
-        jar.remove(axum_extra::extract::cookie::Cookie::build(SESSION_COOKIE).path("/")),
-        StatusCode::NO_CONTENT,
-    )
-}
-
-pub async fn passkeys(State(app): State<AppState>, _: Admin) -> Json<Value> {
-    let list: Vec<Value> = app
-        .db
-        .read()
-        .passkeys
-        .iter()
-        .map(|p| {
-            json!({
-                "id": p.id,
-                "name": p.name,
-                "created_at": p.created_at.format(&time::format_description::well_known::Rfc3339).ok(),
-                "last_used_at": p.last_used_at.and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok()),
-            })
-        })
-        .collect();
-    Json(Value::Array(list))
-}
-
-pub async fn delete_passkey(
-    State(app): State<AppState>,
-    jar: CookieJar,
-    Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
-    app.delete_passkey(&jar, id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn ca_pem(State(app): State<AppState>) -> Response {

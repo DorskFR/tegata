@@ -7,8 +7,8 @@ use anyhow::{Context, bail};
 use clap::{Parser, ValueEnum};
 use url::Url;
 
+use crate::account::Auth;
 use crate::app::{App, Settings};
-use crate::auth::Auth;
 use crate::ca::{Ca, LocalCa, OpenBaoCa};
 use crate::clock::{self, SharedClock};
 use crate::db::Db;
