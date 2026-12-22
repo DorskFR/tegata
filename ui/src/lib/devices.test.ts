@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Cert, Device, Enrollment } from './api';
-import { linkState, revocationPending } from './devices';
+import { linkState, revocationPending, revokedToast } from './devices';
 
 const cert = (serial: string, over: Partial<Cert> = {}): Cert => ({
 	serial,
@@ -68,5 +68,21 @@ describe('revocationPending', () => {
 		expect(revocationPending(device({ cert: cert('a') }))).toBe(false);
 		const waiting = cert('b', { state: 'revoked', revocation_pending: true });
 		expect(revocationPending(device({ cert: cert('a'), history: [waiting] }))).toBe(true);
+	});
+});
+
+describe('revokedToast', () => {
+	it('warns while the CA has not confirmed, instead of reporting success', () => {
+		const waiting = cert('a', { state: 'revoked', revocation_pending: true });
+		const toast = revokedToast(device({ status: 'revoked', cert: waiting }));
+		expect(toast.tone).toBe('warn');
+		expect(toast.message).toContain('not confirmed');
+	});
+	it('is ok once the CA confirmed', () => {
+		const done = cert('a', { state: 'revoked' });
+		expect(revokedToast(device({ status: 'revoked', cert: done }))).toEqual({
+			message: 'Revoked phone',
+			tone: 'ok'
+		});
 	});
 });
