@@ -202,7 +202,6 @@
 				<div class="bulk-actions">
 					<Button
 						size="sm"
-						variant="primary"
 						onclick={() => openAccess(apps?.filter((a) => selected.includes(a.host)) ?? [])}
 					>
 						{m.apps_edit_access()}
