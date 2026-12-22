@@ -95,7 +95,7 @@
 		gap: var(--sp-4);
 		padding: var(--sp-4);
 		border: 1px solid var(--c-border);
-		border-radius: var(--radius-lg);
+		border-radius: var(--r-lg);
 		background: var(--c-bg-elev);
 		box-shadow: var(--shadow-sm);
 	}
@@ -120,7 +120,7 @@
 	.qr-wrap {
 		padding: var(--sp-2);
 		background: #fff;
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 	}
 	.details {
 		display: flex;
@@ -153,7 +153,7 @@
 		overflow-wrap: anywhere;
 		padding: var(--sp-2) var(--sp-3);
 		border: 1px dashed var(--c-border-strong);
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 		background: var(--c-bg);
 		user-select: all;
 	}

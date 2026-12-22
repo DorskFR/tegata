@@ -155,7 +155,7 @@
 		align-items: center;
 		min-height: 2.5rem;
 		padding: 0 var(--sp-3);
-		border-radius: var(--radius-md);
+		border-radius: var(--r-md);
 		color: var(--text-muted);
 		font-weight: 500;
 		text-decoration: none;

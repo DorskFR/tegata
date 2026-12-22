@@ -32,6 +32,5 @@
 		display: block;
 		width: 100%;
 		height: auto;
-		border-radius: var(--radius-md);
 	}
 </style>
