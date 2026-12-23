@@ -4,66 +4,24 @@ import type {
 	RegistrationResponseJSON,
 	RequestOptionsJSON
 } from '@dorsk/kagi';
+import type { App, Config, Created, Device, EnrollInfo, Passkey, Session } from './api-types';
 import { m } from './paraglide/messages.js';
 
-export type Session = {
-	authenticated: boolean;
-	setup_required: boolean;
-	rp_name: string;
-	feedback_url: string | null;
-};
-export type Passkey = { id: string; name: string; created_at: string; last_used_at: string | null };
+export type {
+	App,
+	Cert,
+	CertState,
+	Config,
+	Created,
+	Device,
+	DeviceStatus,
+	EnrollInfo,
+	Enrollment,
+	LastSeen,
+	Passkey,
+	Session
+} from './api-types';
 
-export type DeviceStatus = 'pending' | 'active' | 'expiring' | 'expired' | 'revoked';
-export type CertState = 'pending' | 'active' | 'superseded' | 'revoked' | 'expired';
-export type Cert = {
-	serial: string;
-	fingerprint_sha256: string;
-	not_before: string;
-	not_after: string;
-	state: CertState;
-	enrolled_at: string | null;
-	revoked_at: string | null;
-	enrollment_expires_at: string | null;
-	/** Revoked in tegata but not yet confirmed by the CA, so not on the CRL. */
-	revocation_pending: boolean;
-};
-export type LastSeen = { at: string; ip: string | null; user_agent: string | null };
-export type Device = {
-	id: string;
-	name: string;
-	owner: string;
-	groups: string[];
-	created_at: string;
-	status: DeviceStatus;
-	cert: Cert | null;
-	rotation: Cert | null;
-	history: Cert[];
-	last_seen: LastSeen | null;
-	stale: boolean;
-};
-export type Enrollment = { serial: string; url: string; password: string; expires_at: string };
-export type Created = { device: Device; enrollment: Enrollment };
-export type Config = {
-	validity_days: { default: number; max: number; presets: number[] };
-	expiring_days: number;
-	stale_days: number;
-	enrollment_minutes: number;
-	ca_subject: string;
-	ca_not_after: string;
-	own_host: string | null;
-	/** The certificate behind this browser: null without a gateway, `name: null` when tegata did not issue it. */
-	this_device: { name: null } | { name: string; groups: string[] } | null;
-};
-export type EnrollInfo = { device_name: string; expires_at: string };
-export type App = {
-	host: string;
-	groups: string[];
-	first_seen: string | null;
-	last_seen: string | null;
-	/** Service identities that list this host: they pass it whatever its groups. */
-	identities: string[];
-};
 export type AppAccess = { groups: string[] };
 
 export class ApiError extends Error {
