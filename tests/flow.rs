@@ -2511,17 +2511,21 @@ async fn two_replicas_downloading_one_link_serve_it_exactly_once() {
     b.app.db.refresh().await.unwrap();
     *losing.lose.lock().unwrap() = Some(Lost::Answer);
 
-    let (t1, t2) = (token.clone(), token.clone());
-    let (appa, appb) = (a.app.clone(), b.app.clone());
-    let (ra, rb) = tokio::join!(
-        tokio::spawn(async move { appa.download(&t1, &tegata::enroll::Download::Pkcs12).await }),
-        tokio::spawn(async move { appb.download(&t2, &tegata::enroll::Download::Pkcs12).await }),
+    let (token_left, token_right) = (token.clone(), token.clone());
+    let (app_left, app_right) = (a.app.clone(), b.app.clone());
+    let (left, right) = tokio::join!(
+        tokio::spawn(async move {
+            app_left.download(&token_left, &tegata::enroll::Download::Pkcs12).await
+        }),
+        tokio::spawn(async move {
+            app_right.download(&token_right, &tegata::enroll::Download::Pkcs12).await
+        }),
     );
-    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    let (left, right) = (left.unwrap(), right.unwrap());
     assert_eq!(
-        [ra.is_ok(), rb.is_ok()].iter().filter(|ok| **ok).count(),
+        [left.is_ok(), right.is_ok()].iter().filter(|ok| **ok).count(),
         1,
-        "exactly one replica serves the bundle: {ra:?} {rb:?}"
+        "exactly one replica serves the bundle: {left:?} {right:?}"
     );
     let gone = a.call("GET", &format!("/enroll/{token}/device.p12"), None, false).await.0;
     assert_eq!(gone, StatusCode::NOT_FOUND);
@@ -2576,4 +2580,54 @@ async fn a_download_gives_up_at_the_deadline_when_the_store_is_silent() {
         (std::time::Duration::from_secs(25)..std::time::Duration::from_secs(27)).contains(&elapsed),
         "gave up at the deadline, not after stacking 20 s store calls: {elapsed:?}"
     );
+}
+
+/// Lands the first write that uses a link up, then reports a conflict, as if a layer below Db
+/// replayed it: the reload must recognise our own write rather than burn the link.
+#[derive(Default)]
+struct ReplayStore {
+    inner: tegata::store::MemoryStore,
+    replay_once: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl tegata::store::Store for ReplayStore {
+    async fn load(&self) -> anyhow::Result<(tegata::model::State, Option<u64>)> {
+        self.inner.load().await
+    }
+
+    async fn save(
+        &self,
+        state: &tegata::model::State,
+        version: Option<u64>,
+    ) -> Result<u64, tegata::store::SaveError> {
+        let uses_up = state.enrollments.is_empty()
+            && state.devices.iter().any(|d| d.certs.last().unwrap().enrolled_at.is_some());
+        if uses_up && self.replay_once.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.inner.save(state, version).await?;
+            return Err(tegata::store::SaveError::Conflict);
+        }
+        self.inner.save(state, version).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replayed_first_write_is_served_not_burnt() {
+    let replay = Arc::new(ReplayStore::default());
+    let store: Arc<dyn tegata::store::Store> = replay.clone();
+    let mut h = replica(&store).await;
+    h.cookie = format!("tegata_session={}", h.app.open_session(1).await.unwrap());
+    installed(&h, "phone", &["everyone"]).await;
+    let (_, devices) = h.json("GET", "/api/devices", None).await;
+    let rotate = format!("/api/devices/{}/rotate", devices[0]["id"].as_str().unwrap());
+    let (status, created) = h.json("POST", &rotate, Some(json!({}))).await;
+    assert!(status.is_success(), "{status} {created}");
+    let token = token_of(&created);
+
+    replay.replay_once.store(true, std::sync::atomic::Ordering::SeqCst);
+    let uri = format!("/enroll/{token}/device.p12");
+    let (status, body, headers) = h.call("GET", &uri, None, false).await;
+    assert_eq!(status, StatusCode::OK, "our own replayed write must still be served: {body:?}");
+    assert!(headers.contains_key(header::CONTENT_DISPOSITION) && body[0] == 0x30);
+    assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::NOT_FOUND);
 }

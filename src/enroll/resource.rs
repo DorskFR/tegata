@@ -133,7 +133,7 @@ async fn take_inner(db: &Db, clock: &SharedClock, token: &str) -> ApiResult<Take
         let written = db
             .update(|s| {
                 let t = clock.now();
-                if confirming && installed_by(s, download, t) {
+                if sent.is_some() && installed_by(s, download, t) {
                     return Err(Stop::AlreadyMine);
                 }
                 sent = Some(use_up(s, &link_token, download, t)?);
