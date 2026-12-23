@@ -1,5 +1,5 @@
 use axum::extract::{Path, Request, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -21,9 +21,9 @@ pub fn downloads(app: &AppState) -> Router<AppState> {
     Router::new()
         .route(
             "/enroll/{token}/profile.mobileconfig",
-            get(download_profile).route_layer(limited.clone()),
+            get(download_profile).head(no_head).route_layer(limited.clone()),
         )
-        .route("/enroll/{token}/device.p12", get(download_p12).route_layer(limited))
+        .route("/enroll/{token}/device.p12", get(download_p12).head(no_head).route_layer(limited))
 }
 
 /// These routes look up a token for anyone, without a certificate.
@@ -62,6 +62,11 @@ fn attachment(bytes: Vec<u8>, content_type: &'static str, name: &str, extension:
         headers.insert(header::CONTENT_DISPOSITION, value);
     }
     resp
+}
+
+/// A download uses the link up, so asking for its headers alone must not run it.
+async fn no_head() -> impl IntoResponse {
+    (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "GET")])
 }
 
 async fn download_profile(

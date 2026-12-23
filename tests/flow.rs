@@ -2177,3 +2177,67 @@ async fn a_damaged_link_is_not_used_up() {
     put(&good).await;
     assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::OK);
 }
+
+#[tokio::test(start_paused = true)]
+async fn asking_for_the_headers_of_a_download_does_not_use_the_link_up() {
+    let h = harness().await;
+    for file in ["device.p12", "profile.mobileconfig"] {
+        let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": file }))).await;
+        let uri = format!("/enroll/{}/{file}", token_of(&created));
+        let (status, body, headers) = h.call("HEAD", &uri, None, false).await;
+        assert_eq!((status, body.len()), (StatusCode::METHOD_NOT_ALLOWED, 0), "{file}");
+        assert_eq!(headers[header::ALLOW], "GET");
+        assert!(!headers.contains_key(header::CONTENT_DISPOSITION));
+        let id = created["device"]["id"].clone();
+        let state = async || {
+            let (_, devices) = h.json("GET", "/api/devices", None).await;
+            let devices = devices.as_array().unwrap().clone();
+            devices.into_iter().find(|d| d["id"] == id).unwrap()["cert"]["state"].clone()
+        };
+        assert_eq!(state().await, "pending", "{file}");
+        assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::OK, "{file}");
+        assert_eq!(state().await, "active", "{file}");
+    }
+}
+
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+#[allow(clippy::literal_string_with_formatting_args)]
+async fn the_log_never_holds_an_install_link() {
+    let h = harness().await;
+    let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+    let token = token_of(&created);
+    let log = LogBuffer::default();
+    let writer = log.clone();
+    // With a single subscriber alive, tracing lets whichever thread meets a log line first switch
+    // it off for all, and the other tests' threads have none.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    for path in ["enroll/{t}", "api/enroll/{t}", "enroll/{t}/nothing", "enroll/{t}/device.p12"] {
+        h.call("GET", &format!("/{}", path.replace("{t}", &token)), None, false).await;
+    }
+    h.call("GET", &format!("/enroll/{token}/device.p12"), None, false).await;
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(!log.contains(&token), "{log}");
+    for route in ["/api/enroll/{token}", "/enroll/{token}/device.p12", "the UI"] {
+        assert!(log.contains(route), "{route} is named: {log}");
+    }
+}
