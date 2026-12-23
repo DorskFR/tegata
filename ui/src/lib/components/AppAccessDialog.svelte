@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Button, Field, Modal, Text } from '@dorsk/tsumikit';
-	import { api, type App, type AppAccess } from '#lib/api';
+	import { type App, type AppAccess, api } from '#lib/api';
 	import { m } from '#paraglide/messages.js';
 	import GroupsInput from './GroupsInput.svelte';
 

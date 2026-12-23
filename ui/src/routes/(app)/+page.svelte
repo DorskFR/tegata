@@ -10,8 +10,6 @@
 		Timestamp,
 		toasts
 	} from '@dorsk/tsumikit';
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import { ApiError, api, type Config, type Created, type Device } from '#lib/api';
 	import DeviceDialog from '#lib/components/DeviceDialog.svelte';
 	import EnrollmentPanel from '#lib/components/EnrollmentPanel.svelte';
@@ -22,6 +20,8 @@
 	import { revocationPending, revokedToast } from '#lib/devices';
 	import { formatDate, relativeTime, shortFingerprint } from '#lib/format';
 	import { m } from '#paraglide/messages.js';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 
 	let devices = $state<Device[] | null>(null);
 	let config = $state<Config | null>(null);

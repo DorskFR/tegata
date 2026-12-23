@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { asset, resolve } from '$app/paths';
 	import { m } from '#paraglide/messages.js';
+	import { asset, resolve } from '$app/paths';
 
 	let { to = '/(app)' }: { to?: '/(app)' | '/login' } = $props();
 </script>

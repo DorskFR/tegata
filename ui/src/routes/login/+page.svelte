@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { Button, Card, Heading, Text } from '@dorsk/tsumikit';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import { loginWithPasskey, passkeysSupported } from '#lib/passkeys';
 	import { m } from '#paraglide/messages.js';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 
 	let busy = $state(false);
 	let error = $state('');

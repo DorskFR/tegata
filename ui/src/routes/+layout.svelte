@@ -2,12 +2,12 @@
 	import '../app.css';
 	import { Hmm } from '@dorsk/hmm';
 	import { Button, Container, Icon, ThemePicker, Toaster, theme, toasts } from '@dorsk/tsumikit';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import { api } from '#lib/api';
 	import Brand from '#lib/components/Brand.svelte';
 	import { m } from '#paraglide/messages.js';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 
 	let { children } = $props();
 
@@ -55,7 +55,7 @@
 	<div class="bar">
 		<div class="identity">
 			<Brand to={authed ? '/(app)' : '/login'} />
-			<small class="versions" aria-label={m.header_versions_label()}>
+			<small class="versions">
 				{#if serverVersion}<span>{m.header_server_version({ version: serverVersion })}</span>{/if}
 				<span>{m.header_ui_version({ version: uiVersion })}</span>
 			</small>

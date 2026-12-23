@@ -89,7 +89,7 @@ type Device = {
 };
 type Created = {
   device: Device;
-  enrollment: { url: string; password: string; expires_at: string };
+  enrollment: { serial: string; url: string; password: string; expires_at: string };
 };
 type Config = {
   validity_days: { default: number; max: number; presets: number[] };
@@ -136,6 +136,7 @@ type App = {
   groups: string[];
   first_seen: string | null;
   last_seen: string | null;
+  identities: string[];     // service identities that list this host
 };
 ```
 

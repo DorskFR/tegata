@@ -111,7 +111,7 @@ Full list: [docs/configuration.md](docs/configuration.md). API: [docs/api.md](do
 
 ```sh
 make test          # cargo test + vitest
-make lint          # rustfmt (nightly), clippy, svelte-check, prettier, eslint
+make lint          # rustfmt (nightly), clippy, svelte-check, Biome
 make run           # server on :8080, public URL http://localhost:5173
 make ui/dev        # in a second shell: Vite on :5173, proxying the API to :8080
 ```

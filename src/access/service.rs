@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+
+use time::OffsetDateTime;
+
 use super::{AuthzDecision, DenyReason, resource};
 use crate::app::App;
 use crate::apps::{AppRule, normalize_host};
@@ -83,6 +87,30 @@ impl App {
         if seen.is_empty() && hosts.is_empty() {
             return Ok(());
         }
-        resource::record_seen(&self.db, &seen, &hosts).await
+        let written = resource::record_seen(&self.db, &seen, &hosts).await;
+        if written.is_err() {
+            self.keep_for_next_flush(seen, hosts).await;
+        }
+        written
+    }
+
+    /// Puts sightings that were not stored back beside those that came in meanwhile.
+    async fn keep_for_next_flush(
+        &self,
+        seen: HashMap<String, Seen>,
+        hosts: HashMap<String, OffsetDateTime>,
+    ) {
+        let mut newer = self.seen.lock().await;
+        for (fingerprint, old) in seen {
+            newer.entry(fingerprint).or_insert(old);
+        }
+        drop(newer);
+        let mut newer = self.hosts_seen.lock().await;
+        for (host, old) in hosts {
+            if newer.len() >= MAX_TRACKED_HOSTS {
+                break;
+            }
+            newer.entry(host).or_insert(old);
+        }
     }
 }

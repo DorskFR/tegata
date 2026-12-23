@@ -10,11 +10,7 @@ fi
 mapfile -t ui < <(git diff --cached --name-only --diff-filter=ACMR -- 'ui/' | sed 's#^ui/##')
 if [ "${#ui[@]}" -gt 0 ]; then
 	cd ui
-	npx prettier --check --ignore-unknown "${ui[@]}"
-	mapfile -t lintable < <(printf '%s\n' "${ui[@]}" | grep -E '\.(ts|js|svelte)$' || true)
-	if [ "${#lintable[@]}" -gt 0 ]; then
-		npx eslint "${lintable[@]}"
-	fi
+	npx biome check --no-errors-on-unmatched "${ui[@]}"
 	if printf '%s\n' "${ui[@]}" | grep -qE '^src/.*\.(svelte|css)$|^tsumikit-lint\.|^package(-lock)?\.json$'; then
 		npm run --silent lint:design
 	fi

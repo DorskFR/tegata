@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { Button, Card, Field, Heading, Input, Text } from '@dorsk/tsumikit';
-	import { goto, invalidateAll } from '$app/navigation';
-	import { resolve } from '$app/paths';
 	import { passkeysSupported, registerPasskey } from '#lib/passkeys';
 	import { m } from '#paraglide/messages.js';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 
 	let token = $state('');
 	let name = $state('');

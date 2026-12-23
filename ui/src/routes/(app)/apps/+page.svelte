@@ -14,14 +14,14 @@
 		Timestamp,
 		toasts
 	} from '@dorsk/tsumikit';
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
-	import { ApiError, api, type App, type AppAccess, type Config } from '#lib/api';
+	import { ApiError, type App, type AppAccess, api, type Config } from '#lib/api';
 	import AppAccessDialog from '#lib/components/AppAccessDialog.svelte';
 	import GroupBadge from '#lib/components/GroupBadge.svelte';
 	import LockoutConfirm from '#lib/components/LockoutConfirm.svelte';
 	import { normalizeHost } from '#lib/hosts';
 	import { m } from '#paraglide/messages.js';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 
 	let apps = $state<App[] | null>(null);
 	let loadError = $state('');
