@@ -35,6 +35,9 @@ pub async fn find(db: &Db, clock: &SharedClock, token: &str) -> Option<(String, 
 /// Waits before a write whose answer never came is sent again.
 const RESEND_AFTER: [Duration; 2] = [Duration::from_millis(200), Duration::from_secs(1)];
 
+/// A silent store must not block a download forever: three 20 s store calls would stack up.
+const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(25);
+
 pub struct Taken {
     pub link: EnrollmentRecord,
     pub bundle: Bundle,
@@ -99,16 +102,38 @@ fn installed_by(s: &State, download: Uuid, t: OffsetDateTime) -> bool {
 /// answer to that write is lost, the same write is sent again: either it goes through now, or the
 /// state shows whose download was first. Reading alone would miss a write that lands later.
 pub async fn take(db: &Db, clock: &SharedClock, token: &str) -> ApiResult<Taken> {
+    tokio::time::timeout(DOWNLOAD_DEADLINE, take_inner(db, clock, token)).await.unwrap_or_else(
+        |_| {
+            Err(ApiError::Internal(anyhow::anyhow!(
+                "the download did not finish in {DOWNLOAD_DEADLINE:?}"
+            )))
+        },
+    )
+}
+
+async fn take_inner(db: &Db, clock: &SharedClock, token: &str) -> ApiResult<Taken> {
     let link_token = LinkToken::new(token);
     let download = Uuid::new_v4();
     let mut sent = None;
     let mut resend_after = RESEND_AFTER.into_iter();
     let mut looked_again = false;
+    let mut confirming = false;
     loop {
+        if confirming {
+            // Whether an earlier write of ours landed may only be read from a store load that
+            // started after the pause: a revoke on another replica can have passed the cached
+            // snapshot already. A load that fails is itself another lost answer.
+            if let Err(err) = db.refresh().await {
+                let Some(pause) = resend_after.next() else { return Err(err.into()) };
+                tracing::warn!(error = ?err, "reloading before a resend failed");
+                tokio::time::sleep(pause).await;
+                continue;
+            }
+        }
         let written = db
             .update(|s| {
                 let t = clock.now();
-                if sent.is_some() && installed_by(s, download, t) {
+                if confirming && installed_by(s, download, t) {
                     return Err(Stop::AlreadyMine);
                 }
                 sent = Some(use_up(s, &link_token, download, t)?);
@@ -120,16 +145,19 @@ pub async fn take(db: &Db, clock: &SharedClock, token: &str) -> ApiResult<Taken>
             Err(Stop::Failed(err)) => err,
         };
         match err {
+            ApiError::NotFound if confirming => return Err(ApiError::NotFound),
             ApiError::NotFound if !looked_again => {
                 looked_again = true;
                 if let Err(err) = db.refresh_on_miss().await {
                     tracing::warn!(error = ?err, "refreshing state failed");
                 }
             }
+            ApiError::NotFound => return Err(ApiError::NotFound),
             ApiError::Internal(err) if sent.is_some() => {
                 let Some(pause) = resend_after.next() else { return Err(err.into()) };
                 tracing::warn!(error = ?err, "no answer to the write of a download, sending it again");
                 tokio::time::sleep(pause).await;
+                confirming = true;
             }
             err => return Err(err),
         }

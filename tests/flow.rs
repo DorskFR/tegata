@@ -2421,3 +2421,159 @@ async fn a_download_gives_up_on_a_dead_store_and_the_link_stays() {
     store.failing.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::OK);
 }
+
+/// Lands the first write that uses a link up, then loses its answer, so a test can step in before
+/// the resend: refresh one replica's cache, then revoke on another.
+#[derive(Default)]
+struct RaceStore {
+    inner: tegata::store::MemoryStore,
+    landed: tokio::sync::Notify,
+    lose_once: std::sync::atomic::AtomicBool,
+}
+
+impl RaceStore {
+    async fn revoke_last(&self) {
+        use tegata::store::Store;
+        let (mut state, version) = self.inner.load().await.unwrap();
+        let cert = state.devices[0].certs.last_mut().unwrap();
+        cert.revoked_at = cert.enrolled_at;
+        self.inner.save(&state, version).await.unwrap();
+    }
+}
+
+#[async_trait::async_trait]
+impl tegata::store::Store for RaceStore {
+    async fn load(&self) -> anyhow::Result<(tegata::model::State, Option<u64>)> {
+        self.inner.load().await
+    }
+
+    async fn save(
+        &self,
+        state: &tegata::model::State,
+        version: Option<u64>,
+    ) -> Result<u64, tegata::store::SaveError> {
+        let uses_up = state.enrollments.is_empty()
+            && state.devices.iter().any(|d| d.certs.last().unwrap().enrolled_at.is_some());
+        if uses_up && self.lose_once.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.inner.save(state, version).await?;
+            self.landed.notify_one();
+            return Err(anyhow::anyhow!("answer lost").into());
+        }
+        self.inner.save(state, version).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_resend_rechecks_the_store_before_serving_its_own_write() {
+    let race = Arc::new(RaceStore::default());
+    let store: Arc<dyn tegata::store::Store> = race.clone();
+    let mut h = replica(&store).await;
+    h.cookie = format!("tegata_session={}", h.app.open_session(1).await.unwrap());
+    installed(&h, "phone", &["everyone"]).await;
+    let (_, devices) = h.json("GET", "/api/devices", None).await;
+    let rotate = format!("/api/devices/{}/rotate", devices[0]["id"].as_str().unwrap());
+    let (status, created) = h.json("POST", &rotate, Some(json!({}))).await;
+    assert!(status.is_success(), "{status} {created}");
+    let token = token_of(&created);
+
+    race.lose_once.store(true, std::sync::atomic::Ordering::SeqCst);
+    let app = h.app.clone();
+    let dl = {
+        let token = token.clone();
+        tokio::spawn(async move { app.download(&token, &tegata::enroll::Download::Pkcs12).await })
+    };
+    race.landed.notified().await;
+    h.app.db.refresh().await.unwrap();
+    race.revoke_last().await;
+
+    let result = dl.await.unwrap();
+    assert!(
+        matches!(result, Err(tegata::error::ApiError::NotFound)),
+        "a certificate revoked after the lost write must not be served: {result:?}"
+    );
+    let gone = h.call("GET", &format!("/enroll/{token}/device.p12"), None, false).await.0;
+    assert_eq!(gone, StatusCode::NOT_FOUND, "the link is used up either way");
+}
+
+#[tokio::test]
+async fn two_replicas_downloading_one_link_serve_it_exactly_once() {
+    let losing = Arc::new(LosingStore::default());
+    let store: Arc<dyn tegata::store::Store> = losing.clone();
+    let mut a = replica(&store).await;
+    a.cookie = format!("tegata_session={}", a.app.open_session(1).await.unwrap());
+    installed(&a, "phone", &["everyone"]).await;
+    let (_, devices) = a.json("GET", "/api/devices", None).await;
+    let rotate = format!("/api/devices/{}/rotate", devices[0]["id"].as_str().unwrap());
+    let (status, created) = a.json("POST", &rotate, Some(json!({}))).await;
+    assert!(status.is_success(), "{status} {created}");
+    let token = token_of(&created);
+    let b = replica(&store).await;
+    b.app.db.refresh().await.unwrap();
+    *losing.lose.lock().unwrap() = Some(Lost::Answer);
+
+    let (t1, t2) = (token.clone(), token.clone());
+    let (appa, appb) = (a.app.clone(), b.app.clone());
+    let (ra, rb) = tokio::join!(
+        tokio::spawn(async move { appa.download(&t1, &tegata::enroll::Download::Pkcs12).await }),
+        tokio::spawn(async move { appb.download(&t2, &tegata::enroll::Download::Pkcs12).await }),
+    );
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    assert_eq!(
+        [ra.is_ok(), rb.is_ok()].iter().filter(|ok| **ok).count(),
+        1,
+        "exactly one replica serves the bundle: {ra:?} {rb:?}"
+    );
+    let gone = a.call("GET", &format!("/enroll/{token}/device.p12"), None, false).await.0;
+    assert_eq!(gone, StatusCode::NOT_FOUND);
+    let (state, _) = store.load().await.unwrap();
+    let certs = &state.devices[0].certs;
+    assert!(certs.last().unwrap().enrolled_at.is_some() && state.enrollments.is_empty());
+}
+
+/// Every store call hangs once armed, to prove the download gives up at its deadline.
+#[derive(Default)]
+struct SilentStore {
+    inner: tegata::store::MemoryStore,
+    silent: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl tegata::store::Store for SilentStore {
+    async fn load(&self) -> anyhow::Result<(tegata::model::State, Option<u64>)> {
+        if self.silent.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+        self.inner.load().await
+    }
+
+    async fn save(
+        &self,
+        state: &tegata::model::State,
+        version: Option<u64>,
+    ) -> Result<u64, tegata::store::SaveError> {
+        if self.silent.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+        self.inner.save(state, version).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_download_gives_up_at_the_deadline_when_the_store_is_silent() {
+    let silent = Arc::new(SilentStore::default());
+    let store: Arc<dyn tegata::store::Store> = silent.clone();
+    let mut h = replica(&store).await;
+    h.cookie = format!("tegata_session={}", h.app.open_session(1).await.unwrap());
+    let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+    let token = token_of(&created);
+    silent.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let (status, body, _) =
+        h.call("GET", &format!("/enroll/{token}/device.p12"), None, false).await;
+    let elapsed = started.elapsed();
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body:?}");
+    assert!(
+        (std::time::Duration::from_secs(25)..std::time::Duration::from_secs(27)).contains(&elapsed),
+        "gave up at the deadline, not after stacking 20 s store calls: {elapsed:?}"
+    );
+}
