@@ -1,6 +1,7 @@
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
+use super::link::LinkToken;
 use super::{Download, Enrollment, EnrollmentRecord, bundle, resource};
 use crate::app::App;
 use crate::devices::CertRecord;
@@ -27,6 +28,7 @@ impl App {
         let expires_at =
             self.clock.now() + Duration::minutes(i64::from(self.settings.enrollment_minutes));
         let token = random_token();
+        let link_token = LinkToken::new(&token);
         let record = CertRecord {
             serial: issued.serial.clone(),
             fingerprint_sha256: issued.fingerprint(),
@@ -39,12 +41,16 @@ impl App {
             superseded: false,
         };
         let link = EnrollmentRecord {
-            token_hash: resource::token_hash(&token),
+            token_hash: link_token.id().to_owned(),
             device_id,
             device_name: name.to_owned(),
+            p12_base64: link_token.seal("p12", &issued.serial, &p12)?,
+            mobileconfig: link_token.seal(
+                "mobileconfig",
+                &issued.serial,
+                mobileconfig.as_bytes(),
+            )?,
             serial: issued.serial,
-            p12_base64: resource::encode_p12(&p12),
-            mobileconfig,
             expires_at,
         };
         let url = self
@@ -58,11 +64,11 @@ impl App {
 
     /// Hands out the bundle once, marks the cert installed and retires the one it replaces.
     pub async fn download(&self, token: &str, kind: &Download) -> ApiResult<(Vec<u8>, String)> {
-        let (link, superseded) = resource::take(&self.db, &self.clock, token).await?;
+        let (link, bundle, superseded) = resource::take(&self.db, &self.clock, token).await?;
         tracing::info!(device = %link.device_name, serial = %link.serial, "certificate downloaded");
         let bundle = match kind {
-            Download::Profile => link.mobileconfig.into_bytes(),
-            Download::Pkcs12 => resource::p12_bytes(&link)?,
+            Download::Profile => bundle.mobileconfig,
+            Download::Pkcs12 => bundle.p12,
         };
         self.revoke_serials(&superseded).await;
         Ok((bundle, link.device_name))
