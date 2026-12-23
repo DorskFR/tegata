@@ -6,11 +6,10 @@ use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use kagi::{PublicKeyCredential, RegisterPublicKeyCredential};
 use serde::Deserialize;
-use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::caller::is_signed_in;
-use super::{Admin, ClientAddress, PasskeyView, cookies};
+use super::{Admin, ClientAddress, PasskeyView, SessionView, cookies};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
 
@@ -26,14 +25,14 @@ pub fn api() -> Router<AppState> {
         .route("/passkeys/{id}", delete(delete_passkey))
 }
 
-async fn session(State(app): State<AppState>, jar: CookieJar) -> ApiResult<Json<Value>> {
+async fn session(State(app): State<AppState>, jar: CookieJar) -> ApiResult<Json<SessionView>> {
     let setup_required = app.setup_required();
-    Ok(Json(json!({
-        "authenticated": is_signed_in(&app, &jar).await?,
-        "setup_required": setup_required,
-        "rp_name": app.settings.rp_name,
-        "feedback_url": app.settings.feedback_url,
-    })))
+    Ok(Json(SessionView {
+        authenticated: is_signed_in(&app, &jar).await?,
+        setup_required,
+        rp_name: app.settings.rp_name.clone(),
+        feedback_url: app.settings.feedback_url.clone(),
+    }))
 }
 
 #[derive(Deserialize)]

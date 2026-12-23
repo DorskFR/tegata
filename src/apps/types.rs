@@ -33,12 +33,16 @@ impl AppRule {
 
 /// An app as the API shows it.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "App"))]
 pub struct AppView {
     pub host: String,
     pub groups: Vec<String>,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(test, ts(type = "string | null"))]
     pub first_seen: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(test, ts(type = "string | null"))]
     pub last_seen: Option<OffsetDateTime>,
     /// Service identities that list this host, and so reach it whatever its groups.
     pub identities: Vec<String>,

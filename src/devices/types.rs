@@ -82,6 +82,7 @@ impl CertRecord {
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum CertState {
     Pending,
     Active,
@@ -92,6 +93,7 @@ pub enum CertState {
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum DeviceStatus {
     Pending,
     Active,
@@ -101,8 +103,11 @@ pub enum DeviceStatus {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "LastSeen"))]
 pub struct Seen {
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub at: OffsetDateTime,
     pub ip: Option<String>,
     pub user_agent: Option<String>,
@@ -118,31 +123,42 @@ pub struct RetiredCert {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "Cert"))]
 pub struct CertView {
     pub serial: String,
     pub fingerprint_sha256: String,
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub not_before: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub not_after: OffsetDateTime,
     pub state: CertState,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(test, ts(type = "string | null"))]
     pub enrolled_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(test, ts(type = "string | null"))]
     pub revoked_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(test, ts(type = "string | null"))]
     pub enrollment_expires_at: Option<OffsetDateTime>,
     /// Revoked here, but the CA has not confirmed it, so it is not on the CRL yet.
     pub revocation_pending: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "Device"))]
 pub struct DeviceView {
+    #[cfg_attr(test, ts(type = "string"))]
     pub id: Uuid,
     pub name: String,
     pub owner: String,
     pub groups: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub created_at: OffsetDateTime,
     pub status: DeviceStatus,
     pub cert: Option<CertView>,
@@ -240,6 +256,7 @@ impl DeviceView {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Created {
     pub device: DeviceView,
     pub enrollment: Enrollment,

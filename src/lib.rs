@@ -3,6 +3,8 @@ pub mod account;
 pub mod api;
 pub mod app;
 pub mod apps;
+#[cfg(test)]
+mod bindings;
 pub mod clock;
 pub mod config;
 pub mod db;

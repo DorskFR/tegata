@@ -9,6 +9,19 @@ make run           # server on :8080, public URL http://localhost:5173
 make ui/dev        # in a second shell: Vite on :5173, proxying the API to :8080
 ```
 
+## API types
+
+`ui/src/lib/api-types.ts` is generated from the Rust structs behind the API's answers; don't edit it.
+After changing one of them, update the file and commit it with the change:
+
+```sh
+UPDATE_BINDINGS=1 cargo test bindings
+```
+
+Without the variable, the same test fails when the file is stale, so `make test` finds it. A new
+answer type derives `ts_rs::TS` under `cfg_attr(test, …)` and goes into the list in
+`src/bindings.rs`. ts-rs is a dev-dependency and not part of the released binary.
+
 ## Screenshots
 
 The images in `assets/` come from a Playwright script that registers a virtual passkey and

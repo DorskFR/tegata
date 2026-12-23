@@ -16,16 +16,28 @@ pub struct EnrollmentRecord {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Enrollment {
     /// The certificate this link installs.
     pub serial: String,
     pub url: String,
     pub password: String,
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub expires_at: OffsetDateTime,
 }
 
 pub enum Download {
     Profile,
     Pkcs12,
+}
+
+/// What an install link says about itself.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EnrollInfo {
+    pub device_name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(test, ts(type = "string"))]
+    pub expires_at: OffsetDateTime,
 }

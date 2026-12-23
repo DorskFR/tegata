@@ -4,3 +4,4 @@ build
 package-lock.json
 src/lib/paraglide
 project.inlang
+src/lib/api-types.ts

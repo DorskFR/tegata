@@ -6,4 +6,4 @@ pub mod router;
 mod service;
 mod types;
 
-pub use types::{Download, Enrollment, EnrollmentRecord};
+pub use types::{Download, EnrollInfo, Enrollment, EnrollmentRecord};

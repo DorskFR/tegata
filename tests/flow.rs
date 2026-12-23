@@ -1978,3 +1978,86 @@ async fn a_passkey_is_removed_through_another_replica_only_by_a_live_session() {
         assert_eq!((status, kept), expected, "{race:?}: {body}");
     }
 }
+
+/// What the UI reads from the three answers that are not lists of stored things.
+#[tokio::test(start_paused = true)]
+async fn session_config_and_install_link_keep_their_shape() {
+    let clock = tegata::clock::FakeClock::starting_now();
+    let h = harness_on(clock).await;
+    let fp = installed(&h, "laptop", &["admin"]).await;
+    let session = |authenticated: bool, setup_required: bool| {
+        json!({
+            "authenticated": authenticated,
+            "setup_required": setup_required,
+            "rp_name": h.app.settings.rp_name,
+            "feedback_url": null,
+        })
+    };
+    let (status, body) = h.json("GET", "/api/session", None).await;
+    assert_eq!((status, body), (StatusCode::OK, session(true, true)));
+    with_passkey(&h, &passkey("key")).await;
+    let (status, body, _) = h.browser("203.0.113.7", "", "GET", "/api/session", None).await;
+    assert_eq!((status, body), (StatusCode::OK, session(false, false)));
+
+    let rfc3339 =
+        |t: time::OffsetDateTime| t.format(&time::format_description::well_known::Rfc3339).unwrap();
+    let config = |this_device: Value| {
+        let s = &h.app.settings;
+        json!({
+            "own_host": "tegata.test",
+            "this_device": this_device,
+            "validity_days": {
+                "default": s.default_validity_days,
+                "max": s.max_validity_days,
+                "presets": s.validity_presets,
+            },
+            "expiring_days": s.expiring_days,
+            "stale_days": s.stale_days,
+            "enrollment_minutes": s.enrollment_minutes,
+            "ca_subject": h.app.ca.subject(),
+            "ca_not_after": rfc3339(h.app.ca.not_after()),
+        })
+    };
+    let plain = h.json("GET", "/api/config", None).await;
+    assert_eq!(plain, (StatusCode::OK, config(Value::Null)));
+    let foreign = h.json_from("00ff", "GET", "/api/config", None).await;
+    assert_eq!(foreign, (StatusCode::OK, config(json!({ "name": null }))));
+    let known = h.json_from(&fp, "GET", "/api/config", None).await;
+    let laptop = json!({ "name": "laptop", "groups": ["admin"] });
+    assert_eq!(known, (StatusCode::OK, config(laptop)));
+    let (status, body, _) = h.browser("203.0.113.7", "", "GET", "/api/config", None).await;
+    assert_eq!((status, body), (StatusCode::UNAUTHORIZED, json!({ "error": "not signed in" })));
+
+    let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+    let uri = format!("/api/enroll/{}", token_of(&created));
+    let link = json!({ "device_name": "phone", "expires_at": created["enrollment"]["expires_at"] });
+    assert_eq!(h.json("GET", &uri, None).await, (StatusCode::OK, link));
+    let unknown = h.json("GET", "/api/enroll/unknown", None).await;
+    assert_eq!(unknown, (StatusCode::NOT_FOUND, json!({ "error": "not found" })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_feedback_server_is_named_and_an_own_host_that_no_rule_can_name_is_null() {
+    let dir = temp_dir("own-host");
+    let cli = <Cli as clap::Parser>::parse_from([
+        "tegata",
+        "--public-url",
+        "https://under_score.test",
+        "--feedback-url",
+        "https://feedback.test/in",
+        "--backend",
+        "memory",
+        "--data-dir",
+        dir.to_str().unwrap(),
+    ]);
+    let app: Arc<App> = Arc::new(cli.build().await.unwrap());
+    let session = app.open_session(1).await.unwrap();
+    let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
+    let (status, body) = h.json("GET", "/api/session", None).await;
+    assert_eq!(
+        (status, &body["feedback_url"]),
+        (StatusCode::OK, &json!("https://feedback.test/in"))
+    );
+    let (status, body) = h.json("GET", "/api/config", None).await;
+    assert_eq!((status, body.get("own_host")), (StatusCode::OK, Some(&Value::Null)));
+}

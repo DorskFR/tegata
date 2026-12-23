@@ -4,9 +4,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::{Value, json};
 
-use super::Download;
+use super::{Download, EnrollInfo};
 use crate::account::ClientAddress;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
@@ -44,12 +43,9 @@ async fn limit_enroll_lookups(
 async fn enrollment(
     State(app): State<AppState>,
     Path(token): Path<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<EnrollInfo>> {
     let (device_name, expires_at) = app.enrollment_info(&token).await.ok_or(ApiError::NotFound)?;
-    Ok(Json(json!({
-        "device_name": device_name,
-        "expires_at": expires_at.format(&time::format_description::well_known::Rfc3339).map_err(|e| ApiError::Internal(e.into()))?,
-    })))
+    Ok(Json(EnrollInfo { device_name, expires_at }))
 }
 
 fn attachment(bytes: Vec<u8>, content_type: &'static str, name: &str, extension: &str) -> Response {
