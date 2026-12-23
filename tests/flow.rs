@@ -1978,3 +1978,52 @@ async fn a_passkey_is_removed_through_another_replica_only_by_a_live_session() {
         assert_eq!((status, kept), expected, "{race:?}: {body}");
     }
 }
+
+/// What the UI reads from the three answers that are not lists of stored things.
+#[tokio::test(start_paused = true)]
+async fn session_config_and_install_link_keep_their_shape() {
+    let clock = tegata::clock::FakeClock::starting_now();
+    let h = harness_on(clock).await;
+    let fp = installed(&h, "laptop", &["admin"]).await;
+    assert_eq!(
+        h.json("GET", "/api/session", None).await.1,
+        json!({
+            "authenticated": true,
+            "setup_required": true,
+            "rp_name": h.app.settings.rp_name,
+            "feedback_url": null,
+        })
+    );
+
+    let rfc3339 =
+        |t: time::OffsetDateTime| t.format(&time::format_description::well_known::Rfc3339).unwrap();
+    let config = |this_device: Value| {
+        let s = &h.app.settings;
+        json!({
+            "own_host": "tegata.test",
+            "this_device": this_device,
+            "validity_days": {
+                "default": s.default_validity_days,
+                "max": s.max_validity_days,
+                "presets": s.validity_presets,
+            },
+            "expiring_days": s.expiring_days,
+            "stale_days": s.stale_days,
+            "enrollment_minutes": s.enrollment_minutes,
+            "ca_subject": h.app.ca.subject(),
+            "ca_not_after": rfc3339(h.app.ca.not_after()),
+        })
+    };
+    assert_eq!(h.json("GET", "/api/config", None).await.1, config(Value::Null));
+    let foreign = h.json_from("00ff", "GET", "/api/config", None).await.1;
+    assert_eq!(foreign, config(json!({ "name": null })));
+    let known = h.json_from(&fp, "GET", "/api/config", None).await.1;
+    assert_eq!(known, config(json!({ "name": "laptop", "groups": ["admin"] })));
+
+    let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+    let uri = format!("/api/enroll/{}", token_of(&created));
+    assert_eq!(
+        h.json("GET", &uri, None).await.1,
+        json!({ "device_name": "phone", "expires_at": created["enrollment"]["expires_at"] })
+    );
+}
