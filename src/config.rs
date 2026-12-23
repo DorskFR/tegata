@@ -7,15 +7,15 @@ use anyhow::{Context, bail};
 use clap::{Parser, ValueEnum};
 use url::Url;
 
+use crate::access::Identities;
 use crate::account::Auth;
 use crate::app::{App, Settings};
-use crate::ca::{Ca, LocalCa, OpenBaoCa};
 use crate::clock::{self, SharedClock};
 use crate::db::Db;
-use crate::identities::Identities;
-use crate::kube::ConfigMapWriter;
 use crate::openbao::{self, OpenBao};
 use crate::store::{FileStore, MemoryStore, OpenBaoStore, Store};
+use crate::trust::ConfigMapWriter;
+use crate::trust::ca::{Ca, LocalCa, OpenBaoCa};
 use crate::util::{random_token, write_atomic};
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

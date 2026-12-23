@@ -19,7 +19,7 @@ impl FromRequestParts<AppState> for ClientAddress {
         parts: &mut Parts,
         app: &AppState,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
-        let forwarded = crate::authz::forwarded_ip(&parts.headers, app.settings.trusted_hops)
+        let forwarded = crate::access::forwarded_ip(&parts.headers, app.settings.trusted_hops)
             .and_then(|ip| ip.parse().ok());
         let peer = || parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
         ready(Ok(Self(forwarded.or_else(peer))))

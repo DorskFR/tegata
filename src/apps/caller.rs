@@ -2,7 +2,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use time::OffsetDateTime;
 
-use crate::authz::xfcc_hash;
+use crate::access::xfcc_hash;
 use crate::devices::CertState;
 use crate::model::State;
 
