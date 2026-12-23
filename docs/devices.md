@@ -12,6 +12,8 @@ Creating a device shows a QR code, a one-time link and a password.
 - The password is shown only on the admin screen; the link is useless without it.
 - While the link is open, the server keeps both files encrypted with a key made from the link.
   Neither the link nor the password is stored, so a copy of the stored state can't open them.
+- Links made with 0.14.6 or older stay as they were stored, protected by the password alone, until they
+  are used or expire, and in backups until those are deleted.
 
 ## Status
 

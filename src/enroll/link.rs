@@ -136,24 +136,45 @@ mod tests {
         }
     }
 
+    const TOKEN: &str = "kq3J0V5m8b1Zy7tQwE2rN4uX6sA9dF0gHhLlPpOoIiU";
+
+    /// Computed outside this code. A change here would break every open link at the next update.
+    #[test]
+    fn links_stored_by_this_version_stay_readable() {
+        let link = LinkToken::new(TOKEN);
+        assert_eq!(link.id(), "c2bd4deabea5a71edceae0e359f1b6115164b1838e0b294a46f763543d6ff7bd");
+        assert_eq!(
+            hex::encode(derive("tegata install bundle", TOKEN)),
+            "e383738be8c2e0f21014d8c49f9aeb0d348582709ed09ec5de4ee22cf2d31aeb"
+        );
+        let mut stored = record(TOKEN, "01:aa");
+        stored.p12_base64 = "BwcHBwcHBwcHBwcH+rL31C9eM2e50VM9joY14181Kf994fw=".into();
+        stored.mobileconfig = "CQkJCQkJCQkJCQkJ5ftE1yZhn1hgyr60Uak6n1tAGvmo3Gj/".into();
+        assert_eq!(
+            link.open(&stored).unwrap(),
+            Bundle { p12: b"the key".to_vec(), mobileconfig: b"<plist/>".to_vec() }
+        );
+    }
+
     #[test]
     fn the_stored_record_gives_away_neither_token_nor_key() {
-        let stored = serde_json::to_string(&record("token", "01:aa")).unwrap();
-        let key = derive("tegata install bundle", "token");
+        let stored = serde_json::to_string(&record(TOKEN, "01:aa")).unwrap();
+        let key = derive("tegata install bundle", TOKEN);
         for secret in [
+            TOKEN.to_owned(),
             "the key".to_owned(),
             STANDARD.encode("the key"),
             "<plist/>".to_owned(),
             STANDARD.encode("<plist/>"),
-            sha256_hex(b"token"),
+            sha256_hex(TOKEN.as_bytes()),
             hex::encode(key),
             STANDARD.encode(key),
         ] {
             assert!(!stored.contains(&secret), "{secret}");
         }
         assert_ne!(
-            record("token", "01:aa").p12_base64,
-            record("token", "01:aa").p12_base64,
+            record(TOKEN, "01:aa").p12_base64,
+            record(TOKEN, "01:aa").p12_base64,
             "a fresh nonce each time"
         );
     }
