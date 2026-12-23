@@ -39,6 +39,7 @@ impl App {
             revoked_at: None,
             ca_revoked_at: None,
             superseded: false,
+            installed_by: None,
         };
         let link = EnrollmentRecord {
             token_hash: link_token.id().to_owned(),
@@ -64,7 +65,8 @@ impl App {
 
     /// Hands out the bundle once, marks the cert installed and retires the one it replaces.
     pub async fn download(&self, token: &str, kind: &Download) -> ApiResult<(Vec<u8>, String)> {
-        let (link, bundle, superseded) = resource::take(&self.db, &self.clock, token).await?;
+        let resource::Taken { link, bundle, superseded } =
+            resource::take(&self.db, &self.clock, token).await?;
         tracing::info!(device = %link.device_name, serial = %link.serial, "certificate downloaded");
         let bundle = match kind {
             Download::Profile => bundle.mobileconfig,

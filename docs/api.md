@@ -152,7 +152,11 @@ The enrollment URL is `/enroll/{token}`, a page of the UI.
 
 The password protecting both files is only shown on the admin screen that created the
 link. A token works for one download and expires after `enrollment_minutes`.
-`HEAD` on a download answers `405` and leaves the token valid.
+`HEAD` on a download answers `405` and leaves the token valid. When the storage takes the write but
+its answer is lost, the same request retries and usually still delivers the file, and a later request
+with the token gets `404`. It does not deliver the file when the client or a proxy gives up first, or
+when every retry fails within the request deadline. The token may then be used up and need replacing,
+if a write had already landed; it stays valid when the storage never took one, such as a dead store.
 
 These three routes take 60 requests a minute per client network (an IPv6 /64) and replica; above that
 they answer `429` with `Retry-After`, and the link stays valid. Request bodies are limited to 64 KiB on
