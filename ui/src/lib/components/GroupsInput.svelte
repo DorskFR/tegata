@@ -1,8 +1,8 @@
 <script lang="ts">
-	import GroupBadge from './GroupBadge.svelte';
 	import { Badge, Input, Text } from '@dorsk/tsumikit';
 	import { addGroups } from '#lib/groups';
 	import { m } from '#paraglide/messages.js';
+	import GroupBadge from './GroupBadge.svelte';
 
 	let {
 		value = $bindable([]),

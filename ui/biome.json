@@ -1,0 +1,43 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "root": ".." },
+	"files": {
+		"includes": [
+			"src/**/*.ts",
+			"src/**/*.svelte",
+			"src/**/*.css",
+			"scripts/**/*.mjs",
+			"*.ts",
+			"*.json",
+			"!package-lock.json",
+			"!src/lib/paraglide",
+			"!src/lib/api-types.ts"
+		]
+	},
+	"formatter": { "enabled": true, "indentStyle": "tab", "lineWidth": 100 },
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"nursery": {
+				"noSvelteAtDebugTags": "error",
+				"noSvelteAtHtmlTags": "error",
+				"noSvelteInspect": "error",
+				"noSvelteInternal": "error",
+				"noSvelteObjectInTextMustaches": "error",
+				"noSvelteUnnecessaryStateWrap": "error",
+				"useSvelteKitResolve": "error",
+				"useSvelteReactiveClasses": "error",
+				"useSvelteRequireEachKey": "error"
+			}
+		}
+	},
+	"javascript": {
+		"formatter": { "quoteStyle": "single", "semicolons": "always", "trailingCommas": "none" }
+	},
+	"html": {
+		"experimentalFullSupportEnabled": true,
+		"formatter": { "enabled": false },
+		"linter": { "enabled": true }
+	}
+}

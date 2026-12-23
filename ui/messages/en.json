@@ -230,7 +230,6 @@
 	"devices_revoke_title": "Revoke certificate?",
 	"devices_delete_message": "\"{name}\" and its certificate history will be removed.",
 	"devices_revoke_message": "\"{name}\" will lose access as soon as the revocation list is picked up. This cannot be undone.",
-	"header_versions_label": "Versions",
 	"header_server_version": "v{version}",
 	"header_ui_version": "ui v{version}"
 }
