@@ -10,6 +10,8 @@ Creating a device shows a QR code, a one-time link and a password.
   elsewhere.
 - It works once and expires after `TEGATA_ENROLLMENT_MINUTES` (default 30).
 - The password is shown only on the admin screen; the link is useless without it.
+- While the link is open, the server keeps both files encrypted with a key made from the link.
+  Neither the link nor the password is stored, so a copy of the stored state can't open them.
 
 ## Status
 

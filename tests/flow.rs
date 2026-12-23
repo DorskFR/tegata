@@ -2100,3 +2100,80 @@ async fn sightings_survive_a_write_that_failed() {
         assert!(state.apps.iter().any(|a| a.host == host), "{host} is listed");
     }
 }
+
+/// Moves the only open link into the form tegata up to 0.14.6 stored.
+async fn store_link_as_before(h: &Harness, token: &str, p12: &[u8], profile: &str) {
+    use base64::Engine;
+    let p12 = base64::engine::general_purpose::STANDARD.encode(p12);
+    h.app
+        .db
+        .update(|s| {
+            let link = &mut s.enrollments[0];
+            link.token_hash = tegata::util::sha256_hex(token.as_bytes());
+            link.p12_base64.clone_from(&p12);
+            profile.clone_into(&mut link.mobileconfig);
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stored_link_opens_only_with_its_token() {
+    let h = harness().await;
+    let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+    let token = token_of(&created);
+    let stored = h.app.db.read();
+    let [link] = &stored.enrollments[..] else { panic!("one link") };
+    let old_id = tegata::util::sha256_hex(token.as_bytes());
+    assert_ne!(link.token_hash, old_id, "0.14.6 finds no link, instead of handing out ciphertext");
+    assert!(!link.mobileconfig.contains("plist"));
+
+    let uri = format!("/enroll/{token}/profile.mobileconfig");
+    let (status, profile, _) = h.call("GET", &uri, None, false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(String::from_utf8(profile).unwrap().contains("com.apple.security.pkcs12"));
+    assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::NOT_FOUND, "links work once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_stored_by_an_older_version_still_works() {
+    for (file, expected) in [("device.p12", "old p12"), ("profile.mobileconfig", "<plist/>")] {
+        let h = harness().await;
+        let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+        let token = token_of(&created);
+        store_link_as_before(&h, &token, b"old p12", "<plist/>").await;
+        let (status, info) = h.json("GET", &format!("/api/enroll/{token}"), None).await;
+        assert_eq!((status, &info["device_name"]), (StatusCode::OK, &json!("phone")));
+        let uri = format!("/enroll/{token}/{file}");
+        let (status, body, _) = h.call("GET", &uri, None, false).await;
+        assert_eq!((status, &body[..]), (StatusCode::OK, expected.as_bytes()));
+        assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_damaged_link_is_not_used_up() {
+    let h = harness().await;
+    let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+    let uri = format!("/enroll/{}/device.p12", token_of(&created));
+    let good = h.app.db.read().enrollments[0].p12_base64.clone();
+    let put = async |p12: &str| {
+        h.app
+            .db
+            .update(|s| {
+                p12.clone_into(&mut s.enrollments[0].p12_base64);
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .unwrap();
+    };
+    put(&good.replace(&good[20..24], "AAAA")).await;
+    let (status, body, _) = h.call("GET", &uri, None, false).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, br#"{"error":"internal error"}"#);
+    let (_, devices) = h.json("GET", "/api/devices", None).await;
+    assert_eq!(devices[0]["cert"]["state"], "pending");
+    put(&good).await;
+    assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::OK);
+}

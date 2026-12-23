@@ -23,6 +23,7 @@ significant_drop_tightening = "allow"
 must_use_candidate = "allow"
 
 [dependencies]
+aes-gcm = "0.11.1"
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
