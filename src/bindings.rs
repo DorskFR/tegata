@@ -41,7 +41,7 @@ fn render() -> String {
 #[test]
 fn bindings_match_the_structs() {
     let rendered = render();
-    if std::env::var_os("UPDATE_BINDINGS").is_some() {
+    if std::env::var("UPDATE_BINDINGS").as_deref() == Ok("1") {
         std::fs::write(FILE, &rendered).unwrap();
     }
     let committed = std::fs::read_to_string(FILE).unwrap_or_default();
