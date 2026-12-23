@@ -1,4 +1,7 @@
+use std::time::Duration;
+
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use super::EnrollmentRecord;
 use super::link::{Bundle, LinkToken};
@@ -29,46 +32,106 @@ pub async fn find(db: &Db, clock: &SharedClock, token: &str) -> Option<(String, 
     find(db.read().as_ref())
 }
 
-/// Takes the link out with what it hands out, marks its cert installed and retires the ones it
-/// replaces, whose serials come back too. One check-and-set write, so only one replica can serve a link.
-pub async fn take(
-    db: &Db,
-    clock: &SharedClock,
-    token: &str,
-) -> ApiResult<(EnrollmentRecord, Bundle, Vec<String>)> {
-    let link_token = LinkToken::new(token);
+/// Waits before a write whose answer never came is sent again.
+const RESEND_AFTER: [Duration; 2] = [Duration::from_millis(200), Duration::from_secs(1)];
+
+pub struct Taken {
+    pub link: EnrollmentRecord,
+    pub bundle: Bundle,
+    /// Serials of the certs it replaces.
+    pub superseded: Vec<String>,
+}
+
+enum Stop {
+    /// An earlier write of this download got through, only its answer did not.
+    AlreadyMine,
+    Failed(ApiError),
+}
+
+impl From<ApiError> for Stop {
+    fn from(err: ApiError) -> Self {
+        Self::Failed(err)
+    }
+}
+
+impl From<anyhow::Error> for Stop {
+    fn from(err: anyhow::Error) -> Self {
+        Self::Failed(err.into())
+    }
+}
+
+/// Takes the link out with what it hands out, marks its cert installed by `download` and retires
+/// the ones it replaces.
+fn use_up(
+    s: &mut State,
+    link_token: &LinkToken<'_>,
+    download: Uuid,
+    t: OffsetDateTime,
+) -> ApiResult<Taken> {
+    s.prune(t);
+    let at = s.enrollments.iter().position(|e| link_token.opens(e)).ok_or(ApiError::NotFound)?;
+    let link = s.enrollments.remove(at);
+    let bundle = link_token.open(&link)?;
+    let d = s.devices.iter_mut().find(|d| d.id == link.device_id).ok_or(ApiError::NotFound)?;
+    let cert = d.cert_mut(&link.serial).ok_or(ApiError::NotFound)?;
+    if cert.state(t) != CertState::Pending {
+        return Err(ApiError::NotFound);
+    }
+    cert.enrolled_at = Some(t);
+    cert.installed_by = Some(download);
     let mut superseded = Vec::new();
-    let mut take = |s: &mut State| {
-        superseded.clear();
-        let t = clock.now();
-        s.prune(t);
-        let at =
-            s.enrollments.iter().position(|e| link_token.opens(e)).ok_or(ApiError::NotFound)?;
-        let link = s.enrollments.remove(at);
-        let bundle = link_token.open(&link)?;
-        let d = s.devices.iter_mut().find(|d| d.id == link.device_id).ok_or(ApiError::NotFound)?;
-        let cert = d.cert_mut(&link.serial).ok_or(ApiError::NotFound)?;
-        if cert.state(t) != CertState::Pending {
-            return Err(ApiError::NotFound);
+    for old in d.certs.iter_mut().filter(|c| c.serial != link.serial) {
+        if old.state(t) == CertState::Active {
+            old.revoked_at = Some(t);
+            old.superseded = true;
+            superseded.push(old.serial.clone());
         }
-        cert.enrolled_at = Some(t);
-        for old in d.certs.iter_mut().filter(|c| c.serial != link.serial) {
-            if old.state(t) == CertState::Active {
-                old.revoked_at = Some(t);
-                old.superseded = true;
-                superseded.push(old.serial.clone());
+    }
+    Ok(Taken { link, bundle, superseded })
+}
+
+fn installed_by(s: &State, download: Uuid, t: OffsetDateTime) -> bool {
+    let mut certs = s.devices.iter().flat_map(|d| &d.certs);
+    certs.any(|c| c.installed_by == Some(download) && c.state(t) == CertState::Active)
+}
+
+/// Uses the link up in one check-and-set write, so only one download can ever get it. When the
+/// answer to that write is lost, the same write is sent again: either it goes through now, or the
+/// state shows whose download was first. Reading alone would miss a write that lands later.
+pub async fn take(db: &Db, clock: &SharedClock, token: &str) -> ApiResult<Taken> {
+    let link_token = LinkToken::new(token);
+    let download = Uuid::new_v4();
+    let mut sent = None;
+    let mut resend_after = RESEND_AFTER.into_iter();
+    let mut looked_again = false;
+    loop {
+        let written = db
+            .update(|s| {
+                let t = clock.now();
+                if sent.is_some() && installed_by(s, download, t) {
+                    return Err(Stop::AlreadyMine);
+                }
+                sent = Some(use_up(s, &link_token, download, t)?);
+                Ok(())
+            })
+            .await;
+        let err = match written {
+            Ok(()) | Err(Stop::AlreadyMine) => return sent.ok_or(ApiError::NotFound),
+            Err(Stop::Failed(err)) => err,
+        };
+        match err {
+            ApiError::NotFound if !looked_again => {
+                looked_again = true;
+                if let Err(err) = db.refresh_on_miss().await {
+                    tracing::warn!(error = ?err, "refreshing state failed");
+                }
             }
-        }
-        Ok::<_, ApiError>((link, bundle))
-    };
-    let (link, bundle) = match db.update(&mut take).await {
-        Err(ApiError::NotFound) => {
-            if let Err(err) = db.refresh_on_miss().await {
-                tracing::warn!(error = ?err, "refreshing state failed");
+            ApiError::Internal(err) if sent.is_some() => {
+                let Some(pause) = resend_after.next() else { return Err(err.into()) };
+                tracing::warn!(error = ?err, "no answer to the write of a download, sending it again");
+                tokio::time::sleep(pause).await;
             }
-            db.update(&mut take).await
+            err => return Err(err),
         }
-        other => other,
-    }?;
-    Ok((link, bundle, superseded))
+    }
 }

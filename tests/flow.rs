@@ -2288,3 +2288,136 @@ async fn deeply_nested_client_data_is_refused_and_does_not_end_the_process() {
     assert!(!headers.contains_key(header::SET_COOKIE));
     assert_eq!(sign_in(&h, &key).await.0, StatusCode::NO_CONTENT, "still signing people in");
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lost {
+    /// The write was stored, its answer never came.
+    Answer,
+    /// The write never arrived.
+    Write,
+    /// The write is stored only when the next one arrives.
+    UntilTheNext,
+    /// The write never arrived, and another replica served the link in the same second.
+    ToAnotherDownload,
+    /// The write was stored, and the device was revoked before anybody looked.
+    AnswerAndRevoked,
+    /// The write was stored, and a replica older than the mark of a download wrote after it.
+    AnswerAndMark,
+}
+
+/// Loses the first write that uses up a link, in the given way.
+#[derive(Default)]
+struct LosingStore {
+    inner: tegata::store::MemoryStore,
+    lose: std::sync::Mutex<Option<Lost>>,
+    late: std::sync::Mutex<Option<(tegata::model::State, Option<u64>)>>,
+}
+
+impl LosingStore {
+    async fn change(&self, f: impl FnOnce(&mut tegata::devices::CertRecord)) {
+        use tegata::store::Store;
+        let (mut state, version) = self.inner.load().await.unwrap();
+        f(state.devices[0].certs.last_mut().unwrap());
+        self.inner.save(&state, version).await.unwrap();
+    }
+}
+
+#[async_trait::async_trait]
+impl tegata::store::Store for LosingStore {
+    async fn load(&self) -> anyhow::Result<(tegata::model::State, Option<u64>)> {
+        self.inner.load().await
+    }
+
+    async fn save(
+        &self,
+        state: &tegata::model::State,
+        version: Option<u64>,
+    ) -> Result<u64, tegata::store::SaveError> {
+        let late = self.late.lock().unwrap().take();
+        if let Some((state, version)) = late {
+            self.inner.save(&state, version).await.unwrap();
+        }
+        let uses_up = state.enrollments.is_empty()
+            && state.devices.iter().any(|d| d.certs.last().unwrap().enrolled_at.is_some());
+        let Some(lost) = self.lose.lock().unwrap().take_if(|_| uses_up) else {
+            return self.inner.save(state, version).await;
+        };
+        match lost {
+            Lost::Answer | Lost::AnswerAndRevoked | Lost::AnswerAndMark => {
+                self.inner.save(state, version).await?;
+            }
+            Lost::Write => {}
+            Lost::UntilTheNext => *self.late.lock().unwrap() = Some((state.clone(), version)),
+            Lost::ToAnotherDownload => {
+                let mut theirs = state.clone();
+                let cert = theirs.devices[0].certs.last_mut().unwrap();
+                cert.installed_by = Some(uuid::Uuid::new_v4());
+                self.inner.save(&theirs, version).await?;
+            }
+        }
+        if lost == Lost::AnswerAndRevoked {
+            self.change(|cert| cert.revoked_at = cert.enrolled_at).await;
+        }
+        if lost == Lost::AnswerAndMark {
+            self.change(|cert| cert.installed_by = None).await;
+        }
+        Err(anyhow::anyhow!("connection lost").into())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_download_survives_a_lost_answer_but_never_serves_two() {
+    for (lost, expected) in [
+        (Lost::Answer, StatusCode::OK),
+        (Lost::Write, StatusCode::OK),
+        (Lost::UntilTheNext, StatusCode::OK),
+        (Lost::ToAnotherDownload, StatusCode::NOT_FOUND),
+        (Lost::AnswerAndRevoked, StatusCode::NOT_FOUND),
+        (Lost::AnswerAndMark, StatusCode::NOT_FOUND),
+    ] {
+        let losing = Arc::new(LosingStore::default());
+        let store: Arc<dyn tegata::store::Store> = losing.clone();
+        let mut h = replica(&store).await;
+        h.cookie = format!("tegata_session={}", h.app.open_session(1).await.unwrap());
+        let old = installed(&h, "phone", &["everyone"]).await;
+        let (_, devices) = h.json("GET", "/api/devices", None).await;
+        let rotate = format!("/api/devices/{}/rotate", devices[0]["id"].as_str().unwrap());
+        let (status, created) = h.json("POST", &rotate, Some(json!({}))).await;
+        assert!(status.is_success(), "{status} {created}");
+        *losing.lose.lock().unwrap() = Some(lost);
+
+        let uri = format!("/enroll/{}/device.p12", token_of(&created));
+        let (status, body, headers) = h.call("GET", &uri, None, false).await;
+        assert_eq!(status, expected, "{lost:?}");
+        assert!(losing.lose.lock().unwrap().is_none(), "{lost:?} happened");
+        let served = headers.contains_key(header::CONTENT_DISPOSITION) && body[0] == 0x30;
+        assert_eq!(served, expected == StatusCode::OK, "{lost:?}");
+        assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::NOT_FOUND, "{lost:?}");
+
+        let (state, _) = store.load().await.unwrap();
+        let [first, second] = &state.devices[0].certs[..] else { panic!("two certs") };
+        assert_eq!(first.fingerprint_sha256, old);
+        assert!(first.superseded && second.enrolled_at.is_some(), "{lost:?}");
+        assert_eq!(first.ca_revoked_at.is_some(), served, "{lost:?}: otherwise the sweep does it");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_download_gives_up_on_a_dead_store_and_the_link_stays() {
+    let dir = temp_dir("dead-store");
+    let store = Arc::new(FailingStore::default());
+    let app = cli_with(&dir, &[]).build_with_store(Some(store.clone())).await.unwrap();
+    let app: Arc<App> = Arc::new(app);
+    let session = app.open_session(1).await.unwrap();
+    let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
+    let (_, created) = h.json("POST", "/api/devices", Some(json!({ "name": "phone" }))).await;
+    let uri = format!("/enroll/{}/device.p12", token_of(&created));
+    store.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let (status, body, _) = h.call("GET", &uri, None, false).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, br#"{"error":"internal error"}"#);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    store.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::OK);
+}

@@ -55,6 +55,10 @@ pub struct CertRecord {
     pub ca_revoked_at: Option<OffsetDateTime>,
     #[serde(default)]
     pub superseded: bool,
+    /// The download that installed it, so a download that lost the answer to its write can tell
+    /// that write from somebody else's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_by: Option<Uuid>,
 }
 
 impl CertRecord {
@@ -279,6 +283,7 @@ mod tests {
             revoked_at: None,
             ca_revoked_at: None,
             superseded: false,
+            installed_by: None,
         }
     }
 
