@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::identities::ServiceIdentity;
+use crate::access::ServiceIdentity;
 
 /// The group the default-deny migration gives every existing device and open app.
 pub const EVERYONE: &str = "everyone";

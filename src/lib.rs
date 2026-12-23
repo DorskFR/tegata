@@ -1,20 +1,18 @@
+pub mod access;
 pub mod account;
 pub mod api;
 pub mod app;
 pub mod apps;
-pub mod authz;
-pub mod ca;
 pub mod clock;
 pub mod config;
 pub mod db;
 pub mod devices;
 pub mod enroll;
 pub mod error;
-pub mod identities;
-pub mod kube;
 pub mod model;
 pub mod openbao;
 pub mod store;
+pub mod trust;
 pub mod util;
 pub mod web;
 
@@ -62,7 +60,7 @@ pub fn router(app: AppState) -> Router {
 pub fn authz_router(app: AppState) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
-        .fallback(any(authz::check))
+        .fallback(any(access::router::check))
         .with_state(app)
 }
 

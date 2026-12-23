@@ -6,7 +6,7 @@ use p12_keystore::{
 };
 use uuid::Uuid;
 
-use crate::ca::Issued;
+use crate::trust::ca::Issued;
 
 /// PKCS#12 with 3DES and SHA-1 MAC: the one combination every iOS, Android and
 /// desktop keystore imports.
@@ -88,7 +88,7 @@ fn xml_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ca::{Ca, LocalCa};
+    use crate::trust::ca::{Ca, LocalCa};
 
     #[tokio::test]
     async fn pkcs12_round_trips() {

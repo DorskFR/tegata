@@ -91,7 +91,7 @@ impl ConfigMapWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ca::{Ca, LocalCa};
+    use crate::trust::ca::{Ca, LocalCa};
 
     #[tokio::test]
     async fn a_crl_fetched_earlier_never_replaces_a_newer_one() {

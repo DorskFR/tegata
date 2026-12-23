@@ -926,17 +926,17 @@ async fn unknown_enrollment_links_do_not_reload_the_store_per_request() {
 }
 
 struct FlakyCa {
-    inner: Arc<dyn tegata::ca::Ca>,
+    inner: Arc<dyn tegata::trust::ca::Ca>,
     failing: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait::async_trait]
-impl tegata::ca::Ca for FlakyCa {
+impl tegata::trust::ca::Ca for FlakyCa {
     async fn issue(
         &self,
         common_name: &str,
         validity: time::Duration,
-    ) -> anyhow::Result<tegata::ca::Issued> {
+    ) -> anyhow::Result<tegata::trust::ca::Issued> {
         self.inner.issue(common_name, validity).await
     }
 
@@ -982,7 +982,7 @@ async fn failed_ca_revocations_keep_the_bundle_and_are_retried() {
     ]);
     let mut app = cli.build().await.unwrap();
     let ca = Arc::new(FlakyCa { inner: app.ca.clone(), failing: false.into() });
-    app.ca = ca.clone() as Arc<dyn tegata::ca::Ca>;
+    app.ca = ca.clone() as Arc<dyn tegata::trust::ca::Ca>;
     let app: Arc<App> = Arc::new(app);
     let session = app.open_session(1).await.unwrap();
     let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
