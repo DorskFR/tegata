@@ -1490,6 +1490,7 @@ impl tegata::store::Store for FailingStore {
         version: Option<u64>,
     ) -> Result<u64, tegata::store::SaveError> {
         if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             return Err(anyhow::anyhow!("store unreachable").into());
         }
         self.inner.save(state, version).await
@@ -2060,4 +2061,42 @@ async fn a_feedback_server_is_named_and_an_own_host_that_no_rule_can_name_is_nul
     );
     let (status, body) = h.json("GET", "/api/config", None).await;
     assert_eq!((status, body.get("own_host")), (StatusCode::OK, Some(&Value::Null)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn sightings_survive_a_write_that_failed() {
+    let dir = temp_dir("sightings");
+    let store = Arc::new(FailingStore::default());
+    let clock = tegata::clock::FakeClock::starting_now();
+    let built = cli_with(&dir, &[]).build_with(Some(store.clone()), clock.clone()).await;
+    let app: Arc<App> = Arc::new(built.unwrap());
+    let session = app.open_session(1).await.unwrap();
+    let h = Harness { app, dir, cookie: format!("tegata_session={session}") };
+    let quiet = installed(&h, "quiet", &["everyone"]).await;
+    let busy = installed(&h, "busy", &["everyone"]).await;
+
+    h.authz_host("before.test", &quiet).await;
+    h.authz_host("before.test", &busy).await;
+    let first = h.app.clock.now();
+    store.failing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let during_the_write = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        clock.advance(time::Duration::seconds(30));
+        h.authz_host("during.test", &busy).await;
+    };
+    let (written, ()) = tokio::join!(h.app.flush_seen(), during_the_write);
+    assert!(written.is_err());
+    let second = h.app.clock.now();
+    store.failing.store(false, std::sync::atomic::Ordering::SeqCst);
+    h.app.flush_seen().await.unwrap();
+
+    let state = h.app.db.read();
+    let seen = |name: &str| {
+        state.devices.iter().find(|d| d.name == name).unwrap().last_seen.as_ref().unwrap().at
+    };
+    assert_eq!(seen("quiet"), first, "kept from before the failure");
+    assert_eq!(seen("busy"), second, "the newer sighting wins");
+    for host in ["before.test", "during.test"] {
+        assert!(state.apps.iter().any(|a| a.host == host), "{host} is listed");
+    }
 }
