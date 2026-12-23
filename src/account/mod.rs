@@ -13,4 +13,4 @@ pub use caller::{Admin, ClientAddress};
 pub use ceremonies::CeremonyRecord;
 pub use cookies::SESSION_COOKIE;
 pub use service::{Auth, STEP_UP};
-pub use types::{PasskeyRecord, PasskeyView, SessionRecord};
+pub use types::{PasskeyRecord, PasskeyView, SessionRecord, SessionView};

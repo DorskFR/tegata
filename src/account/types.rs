@@ -1,6 +1,7 @@
 use kagi::Passkey;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+use url::Url;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -29,13 +30,30 @@ pub struct PasskeyRecord {
     pub passkey: Passkey,
 }
 
+/// What the UI may know before anybody has signed in.
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "Session"))]
+pub struct SessionView {
+    pub authenticated: bool,
+    pub setup_required: bool,
+    pub rp_name: String,
+    #[cfg_attr(test, ts(type = "string | null"))]
+    pub feedback_url: Option<Url>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "Passkey"))]
 pub struct PasskeyView {
+    #[cfg_attr(test, ts(type = "string"))]
     pub id: Uuid,
     pub name: String,
     #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(test, ts(type = "string"))]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(test, ts(type = "string | null"))]
     pub last_used_at: Option<OffsetDateTime>,
 }
 

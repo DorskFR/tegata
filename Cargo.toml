@@ -55,6 +55,7 @@ x509-parser = "0.18"
 [dev-dependencies]
 p256 = { version = "=0.14.0", features = ["ecdsa"] }
 serde_cbor_2 = "=0.13.0"
+ts-rs = "12"
 tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
