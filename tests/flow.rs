@@ -2241,3 +2241,50 @@ async fn the_log_never_holds_an_install_link() {
         assert!(log.contains(route), "{route} is named: {log}");
     }
 }
+
+/// Builds the client data as JSON nested in JSON strings, the shape older serde_json skipped
+/// recursively, as deep as the 64 KiB body limit allows.
+fn nested_past_the_limit(answer: &Value) -> Value {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let client = answer["response"]["clientDataJSON"].as_str().unwrap();
+    let client = String::from_utf8(URL_SAFE_NO_PAD.decode(client).unwrap()).unwrap();
+    let mut nested = "1".to_owned();
+    let mut largest = answer.clone();
+    loop {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        let hostile = format!(r#"{},"x":{nested}}}"#, client.strip_suffix('}').unwrap());
+        let mut next = answer.clone();
+        next["response"]["clientDataJSON"] = URL_SAFE_NO_PAD.encode(hostile).into();
+        if json!({ "credential": next }).to_string().len() > 64 * 1024 {
+            return largest;
+        }
+        largest = next;
+    }
+}
+
+#[tokio::test]
+async fn deeply_nested_client_data_is_refused_and_does_not_end_the_process() {
+    let store: Arc<dyn tegata::store::Store> = Arc::new(tegata::store::MemoryStore::default());
+    let h = replica(&store).await;
+    let mut key = SoftKey::new(1);
+    let (challenge, answer) = start_setup(&h, &mut key).await;
+    let hostile = json!({ "credential": nested_past_the_limit(&answer["credential"]) });
+    let (status, body, _) = finish_setup(&h, (challenge, hostile)).await;
+    assert!(status.is_client_error() && status != StatusCode::PAYLOAD_TOO_LARGE, "{status} {body}");
+
+    let setup = start_setup(&h, &mut key).await;
+    assert_eq!(finish_setup(&h, setup).await.0, StatusCode::NO_CONTENT);
+    let (_, options, headers) =
+        h.browser("203.0.113.1", "", "POST", "/api/auth/login/start", None).await;
+    let hostile = nested_past_the_limit(&key.sign(&options));
+    let challenge = challenge_cookie(&headers);
+    let (status, body, headers) =
+        h.browser("203.0.113.1", &challenge, "POST", "/api/auth/login/finish", Some(hostile)).await;
+    assert!(status.is_client_error() && status != StatusCode::PAYLOAD_TOO_LARGE, "{status} {body}");
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    assert_eq!(sign_in(&h, &key).await.0, StatusCode::NO_CONTENT, "still signing people in");
+}
