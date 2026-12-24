@@ -39,6 +39,7 @@ the window. Other addresses are never affected.
 ```ts
 type Session = {
   authenticated: boolean;
+  passkey: string | null; // name of the passkey that opened this session
   setup_required: boolean;
   rp_name: string;
   feedback_url: string | null; // TEGATA_FEEDBACK_URL

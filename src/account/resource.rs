@@ -124,6 +124,12 @@ pub fn session(db: &Db, token_hash: &str) -> Option<SessionRecord> {
     db.read().sessions.iter().find(|s| s.token_hash == token_hash).cloned()
 }
 
+pub fn session_passkey(db: &Db, token_hash: &str) -> Option<String> {
+    let state = db.read();
+    let id = state.sessions.iter().find(|s| s.token_hash == token_hash)?.passkey_id?;
+    state.passkeys.iter().find(|p| p.id == id).map(|p| p.name.clone())
+}
+
 /// Checks the cached state, then the store, since another replica may have opened it.
 pub async fn session_is_live(db: &Db, clock: &SharedClock, token_hash: &str) -> bool {
     let found = |s: &State| is_live(s, token_hash, clock.now());

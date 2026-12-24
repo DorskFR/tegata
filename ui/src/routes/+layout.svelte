@@ -1,8 +1,9 @@
 <script lang="ts">
 	import '../app.css';
 	import { Hmm } from '@dorsk/hmm';
-	import { Button, Container, Icon, ThemePicker, Toaster, theme, toasts } from '@dorsk/tsumikit';
+	import { Container, ThemePicker, Toaster, theme, toasts } from '@dorsk/tsumikit';
 	import { api } from '#lib/api';
+	import AccountMenu from '#lib/components/AccountMenu.svelte';
 	import Brand from '#lib/components/Brand.svelte';
 	import { m } from '#paraglide/messages.js';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -40,7 +41,7 @@
 			await invalidateAll();
 			await goto(resolve('/login'));
 		} catch (e) {
-			toasts.error(e instanceof Error ? e.message : m.nav_log_out_failed());
+			toasts.error(e instanceof Error ? e.message : m.account_sign_out_failed());
 		} finally {
 			loggingOut = false;
 		}
@@ -82,16 +83,11 @@
 		<div class="tools">
 			<ThemePicker auto variant="ghost" box="sm" />
 			{#if authed}
-				<Button
-					variant="ghost"
-					size="sm"
-					collapseLabel="mobile"
-					onclick={logout}
-					loading={loggingOut}
-				>
-					<Icon name="log-out" />
-					<span data-label>{m.nav_log_out()}</span>
-				</Button>
+				<AccountMenu
+					passkey={page.data.session?.passkey ?? null}
+					signingOut={loggingOut}
+					onsignout={logout}
+				/>
 			{/if}
 		</div>
 	</div>
