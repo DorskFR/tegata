@@ -34,6 +34,17 @@ flags: `tegata --help` lists them.
 | `TEGATA_OPENBAO_KV_MOUNT` | `secret` | KV v2 mount for the state |
 | `TEGATA_OPENBAO_KV_PATH` | `tegata/state` | Secret that holds the state |
 
+The state can live in Postgres instead, [moved there by tegata](deployment.md#state-in-postgres):
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TEGATA_STATE_STORE` | `openbao` | `postgres` or `openbao`. A replica started with the other value than before moves the state first |
+| `TEGATA_POSTGRES_HOST` | | Host of the database. Keep it set for a move in either direction |
+| `TEGATA_POSTGRES_PORT` | `5432` | |
+| `TEGATA_POSTGRES_DATABASE` | `tegata` | tegata creates its one table itself, so its role must own the database |
+| `TEGATA_POSTGRES_CREDENTIALS` | | OpenBao path that returns `username` and `password`, for example `database/static-creds/tegata` |
+| `TEGATA_STATE_FROM_COPY` | `false` | Only when the database is lost: takes the state from the saved copy into OpenBao |
+
 ## Certificates
 
 | Variable | Default | Effect |

@@ -1,11 +1,15 @@
 mod file;
 mod memory;
 mod openbao;
+mod postgres;
+mod slot;
 
 use async_trait::async_trait;
 pub use file::FileStore;
 pub use memory::MemoryStore;
-pub use openbao::OpenBaoStore;
+pub use openbao::OpenBaoSlot;
+pub use postgres::{Address, PostgresSlot};
+pub use slot::{Held, Slot, SlotStore, Status};
 
 use crate::model::State;
 

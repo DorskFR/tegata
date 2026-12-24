@@ -21,6 +21,21 @@ struct Snapshot {
     from_copy: bool,
 }
 
+/// A store that went back in time, as after a restore, may lack revocations.
+fn refuse_older(loaded: Option<u64>, known: Option<u64>) -> anyhow::Result<()> {
+    let (Some(loaded), Some(known)) = (loaded, known) else { return Ok(()) };
+    if loaded < known {
+        tracing::error!(
+            loaded,
+            known,
+            "the store holds an older state than this replica knows, as after a restore: check it \
+             for revocations and groups that are missing, then restart tegata to accept it"
+        );
+        return Err(anyhow!("the store went back from version {known} to {loaded}"));
+    }
+    Ok(())
+}
+
 /// Cached state with serialized, compare-and-set writes. Readers get the last committed
 /// snapshot and never wait on the store.
 pub struct Db {
@@ -170,22 +185,8 @@ impl Db {
         let started = Instant::now();
         let (state, version) = self.store.load().await?;
         let current = self.current();
-        let newer = match (version, current.version) {
-            (Some(new), Some(old)) if current.from_copy => {
-                if new < old {
-                    tracing::error!(
-                        new,
-                        old,
-                        "the store holds an older state than the saved copy, as after a restore: \
-                         check it for revocations that are missing, then restart tegata to accept it"
-                    );
-                    anyhow::bail!("the store is at version {new}, the copy at {old}");
-                }
-                true
-            }
-            (Some(new), Some(old)) => new > old,
-            _ => true,
-        };
+        refuse_older(version, current.version)?;
+        let newer = current.from_copy || version.is_none() || version > current.version;
         if newer {
             self.commit(Arc::new(state), version);
         }
@@ -223,6 +224,7 @@ impl Db {
                     tokio::time::sleep(Duration::from_millis(pause)).await;
                     let started = Instant::now();
                     let (state, loaded) = self.store.load().await?;
+                    refuse_older(loaded, self.current().version)?;
                     self.confirm(started);
                     (base, version) = (Arc::new(state), loaded);
                     self.commit(base.clone(), version);
@@ -461,5 +463,28 @@ mod tests {
         assert!(db.confirmed().is_none());
         db.confirm(Instant::now());
         assert_eq!(db.confirmed().unwrap().1, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_restored_older_store_is_refused_by_a_running_replica() {
+        let store = Arc::new(MemoryStore::default());
+        let db = Db::open(store.clone()).await.unwrap();
+        let push = |name: &'static str| {
+            move |s: &mut State| {
+                s.sessions.push(session(name));
+                Ok::<_, anyhow::Error>(())
+            }
+        };
+        for name in ["a", "b", "c"] {
+            db.update(push(name)).await.unwrap();
+        }
+        store.restore(&State::default(), 1).await;
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(db.refresh().await.is_err());
+        assert!(db.update(push("d")).await.is_err());
+        assert_eq!(db.read().sessions.len(), 3, "what it knew stays in force");
+        assert!(db.state_age() >= Duration::from_secs(60), "and the store counts as silent");
+        assert!(store.load().await.unwrap().0.sessions.is_empty(), "nothing was written over it");
+        assert_eq!(Db::open(store).await.unwrap().read().sessions.len(), 0, "a restart accepts it");
     }
 }
