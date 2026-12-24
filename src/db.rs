@@ -455,7 +455,7 @@ mod tests {
     #[tokio::test]
     async fn a_state_never_confirmed_is_not_reported_with_an_age() {
         let store = Arc::new(MemoryStore::default());
-        let db = Db::from_copy(store.clone(), State::default(), 1, Duration::ZERO);
+        let db = Db::from_copy(store, State::default(), 1, Duration::ZERO);
         db.commit(Arc::new(State::default()), Some(2));
         assert!(!db.current().from_copy);
         assert!(db.confirmed().is_none());

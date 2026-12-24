@@ -98,8 +98,9 @@ impl App {
         }
     }
 
-    pub fn with_shelf(mut self, shelf: Option<Arc<dyn Shelf>>) -> Self {
-        self.shelf = shelf;
+    #[must_use]
+    pub fn with_shelf(mut self, place: Option<Arc<dyn Shelf>>) -> Self {
+        self.shelf = place;
         self
     }
 

@@ -138,11 +138,11 @@ impl StateCopy {
 
 /// The copy, when there is a usable one.
 pub async fn load(
-    shelf: &dyn Shelf,
+    place: &dyn Shelf,
     now: OffsetDateTime,
     limit: std::time::Duration,
 ) -> anyhow::Result<(StateCopy, std::time::Duration)> {
-    let (Some(body), _) = shelf.get().await? else { bail!("no copy was saved yet") };
+    let (Some(body), _) = place.get().await? else { bail!("no copy was saved yet") };
     let copy = StateCopy::open(&body)?;
     let age = copy.age(now, limit)?;
     Ok((copy, age))
@@ -151,7 +151,7 @@ pub async fn load(
 impl App {
     /// Writes the copy when the state in it changed or it is getting old.
     pub async fn save_copy(&self) -> anyhow::Result<()> {
-        let Some(shelf) = &self.shelf else { return Ok(()) };
+        let Some(place) = &self.shelf else { return Ok(()) };
         let Some((state, version, age)) = self.db.confirmed() else { return Ok(()) };
         let copy = StateCopy::new(&state, version, self.clock.now() - age, self.ca.ca_pem());
         let fresh = |saved: &StateCopy| {
@@ -161,7 +161,7 @@ impl App {
         if last.as_ref().is_some_and(fresh) {
             return Ok(());
         }
-        let (body, revision) = shelf.get().await?;
+        let (body, revision) = place.get().await?;
         if let Some(Ok(saved)) = body.as_deref().map(StateCopy::open) {
             // This replica lost the store long before the copy was written.
             let now = self.clock.now();
@@ -178,7 +178,7 @@ impl App {
                 return Ok(());
             }
         }
-        if shelf.put(&copy.seal()?, &revision).await? {
+        if place.put(&copy.seal()?, &revision).await? {
             *last = Some(copy);
         }
         Ok(())
@@ -187,7 +187,7 @@ impl App {
     /// While the store is silent, takes over what another replica saved: a revocation made
     /// there still arrives here.
     pub async fn follow_copy(&self) -> anyhow::Result<()> {
-        let Some(shelf) = &self.shelf else { return Ok(()) };
+        let Some(place) = &self.shelf else { return Ok(()) };
         let silent = self.db.state_age();
         if silent < STORE_SILENT {
             return Ok(());
@@ -199,7 +199,7 @@ impl App {
                 "the state store is away: checking certificates against the last known state"
             );
         }
-        let (copy, age) = load(shelf.as_ref(), self.clock.now(), self.settings.max_offline).await?;
+        let (copy, age) = load(place.as_ref(), self.clock.now(), self.settings.max_offline).await?;
         let known = StateCopy::new(&self.db.read(), copy.version, copy.saved_at, &copy.ca_pem);
         let differs = !known.same_content(&copy);
         self.db.adopt(copy.state, copy.version, age, differs);

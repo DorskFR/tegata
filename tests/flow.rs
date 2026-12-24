@@ -2788,8 +2788,8 @@ async fn a_replica_starts_on_the_copy_and_never_writes_it_over_the_store() {
     let (state, _) = house.store.load().await.unwrap();
     assert_eq!((state.sessions.len(), state.enrollments.len()), (1, 1), "nothing was wiped");
     assert_eq!(state.devices.len(), 2);
-    let link = format!("/api/enroll/{}", token_of(&created));
-    assert_eq!(second.json("GET", &link, None).await.0, StatusCode::OK);
+    let address = format!("/api/enroll/{}", token_of(&created));
+    assert_eq!(second.json("GET", &address, None).await.0, StatusCode::OK);
 }
 
 #[tokio::test(start_paused = true)]
@@ -2984,7 +2984,7 @@ async fn start_on(
 async fn a_replica_starts_while_openbao_hangs() {
     let house = House::new();
     let (_h, _, fp) = furnished(&house).await;
-    let hanging = axum::Router::new().fallback(|| std::future::pending::<StatusCode>());
+    let hanging = axum::Router::new().fallback(std::future::pending::<StatusCode>);
     let (app, took, dir) = start_on(&house, hanging).await;
     assert!(took.as_secs() < 30, "{took:?}");
     let h = Harness { app: Arc::new(app.unwrap()), dir, cookie: String::new() };
