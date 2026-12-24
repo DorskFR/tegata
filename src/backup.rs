@@ -163,6 +163,11 @@ impl App {
         }
         let (body, revision) = shelf.get().await?;
         if let Some(Ok(saved)) = body.as_deref().map(StateCopy::open) {
+            // This replica lost the store long before the copy was written.
+            let now = self.clock.now();
+            if saved.saved_at <= now + CLOCK_SKEW && saved.saved_at > copy.saved_at + CLOCK_SKEW {
+                return Ok(());
+            }
             // Another replica is ahead. A copy nobody renews is instead from before the store
             // was put back to an older version.
             if saved.version > version && copy.saved_at - saved.saved_at < REWRITE_AFTER * 2 {

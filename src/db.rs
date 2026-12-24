@@ -105,7 +105,7 @@ impl Db {
 
     /// The state, its version and age, when it came from the store.
     pub fn confirmed(&self) -> Option<(Arc<State>, u64, Duration)> {
-        let age = self.state_age();
+        let age = (*lock(&self.confirmed_at))?.elapsed();
         let current = self.current();
         if current.from_copy {
             return None;

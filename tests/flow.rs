@@ -3003,3 +3003,43 @@ async fn a_replica_that_openbao_refuses_does_not_start_on_the_copy() {
     assert!(app.err().expect("refused").to_string().contains("403"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_cut_off_long_ago_never_replaces_a_later_copy() {
+    let mut house = House::new();
+    let (cut_off, line, fp) = furnished(&house).await;
+    let (status, _) = cut_off.json("POST", "/api/devices", Some(json!({"name": "tv"}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    line.cut(true);
+    house.pass(MINUTE * 30).await;
+
+    let mut restored = house.store.load().await.unwrap().0;
+    restored.devices.retain(|d| d.name == "phone");
+    restored.devices[0].certs[0].revoked_at = Some(time::OffsetDateTime::now_utc());
+    house.store = Arc::new(tegata::store::MemoryStore::default());
+    house.store.save(&restored, Some(0)).await.unwrap();
+    let (healthy, _) = house.start(false).await.unwrap();
+    healthy.app.save_copy().await.unwrap();
+    let copy = house.copy().await;
+    assert_eq!(copy["state"]["devices"].as_array().unwrap().len(), 1);
+
+    cut_off.app.save_copy().await.unwrap();
+    assert_eq!(house.copy().await, copy);
+    let (fresh, _) = house.start(true).await.unwrap();
+    assert_eq!(fresh.authz(&fp).await, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_on_an_equal_copy_takes_over_its_content_and_keeps_sessions() {
+    let house = House::new();
+    let (h, line, fp) = furnished(&house).await;
+    line.cut(true);
+    house.pass(MINUTE).await;
+    let mut copy: tegata::backup::StateCopy = serde_json::from_value(house.copy().await).unwrap();
+    copy.version = h.app.db.confirmed().unwrap().1;
+    copy.state.devices[0].certs[0].revoked_at = Some(time::OffsetDateTime::now_utc());
+    house.shelve(&copy.seal().unwrap()).await;
+    h.app.follow_copy().await.unwrap();
+    assert_eq!(h.authz(&fp).await, StatusCode::FORBIDDEN);
+    assert_eq!(h.app.db.read().sessions.len(), 1);
+}
