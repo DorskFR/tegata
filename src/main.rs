@@ -24,8 +24,11 @@ async fn main() -> anyhow::Result<()> {
     let crl_every = Duration::from_secs(cli.crl_refresh_minutes.max(1) * 60);
     let app = Arc::new(cli.build().await?);
 
-    if let Err(err) = app.publish_trust().await {
-        tracing::error!(error = ?err, "initial trust bundle publish failed");
+    // Bounded: with OpenBao away nothing may keep `/authz` from starting.
+    match tokio::time::timeout(Duration::from_secs(5), app.publish_trust()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::error!(error = ?err, "initial trust bundle publish failed"),
+        Err(_) => tracing::error!("initial trust bundle publish took too long"),
     }
     tegata::spawn_background(app.clone(), crl_every);
 

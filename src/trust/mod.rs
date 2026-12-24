@@ -4,4 +4,4 @@ pub mod ca;
 mod kube;
 mod service;
 
-pub use kube::ConfigMapWriter;
+pub use kube::{ConfigMapWriter, SecretShelf};

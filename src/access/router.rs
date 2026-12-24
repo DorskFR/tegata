@@ -9,8 +9,8 @@ use super::{AuthzDecision, DenyReason};
 use crate::app::AppState;
 
 pub async fn check(State(app): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
-    if !app.state_is_fresh() {
-        tracing::error!(age = ?app.db.state_age(), "refusing checks: the state could not be reloaded");
+    if !app.can_admit() {
+        tracing::error!(age = ?app.db.admission_age(), "refusing checks: the state could not be reloaded");
         return (StatusCode::SERVICE_UNAVAILABLE, "tegata state is stale").into_response();
     }
     let xfcc = headers.get("x-forwarded-client-cert").and_then(|v| v.to_str().ok());

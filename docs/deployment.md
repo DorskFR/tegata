@@ -92,6 +92,44 @@ Port 8081 (`TEGATA_AUTHZ_LISTEN`) only serves `/authz`; keep it off public route
 While migrating from another CA, `TEGATA_AUTHZ_ALLOW_UNKNOWN=true` lets certificates
 tegata did not issue through.
 
+## When the state store is away
+
+Without its store tegata refuses every check after `TEGATA_MAX_STATE_AGE_SECONDS`, because
+a revocation made on another replica could be missing. With
+`TEGATA_STATE_COPY_SECRET=<ns>/<name>` it goes on instead, for up to
+`TEGATA_MAX_OFFLINE_HOURS`:
+
+- After every change tegata saves devices, app rules, passkeys (public keys) and the CA
+  certificate to that Secret. Private keys, sessions and install links are never in it.
+- A running replica keeps checking against what it knows, and reads the Secret every 10
+  seconds, so a revocation made on a replica that still reaches the store arrives.
+- A replica that starts without the store, or with OpenBao sealed, starts on the Secret.
+- Signing in and every change need the store and answer 503 until it is back. If only one
+  replica lost it, that one stays in the Service, so about half of these requests fail.
+- A store that answers with a refusal or an unreadable state is not away: the replica does
+  not start, as without the copy.
+- After restoring an older OpenBao snapshot, replicas running on the copy refuse it and log an
+  error, because newer revocations could be missing. Check, then restart them to accept it.
+
+Create the Secret empty and let tegata's service account reach only that one:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata: { name: tegata-state-copy }
+---
+kind: Role
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [tegata-state-copy]
+    verbs: [get, patch]
+```
+
+A checksum finds a damaged copy, but it is no signature: whoever may write this Secret can
+admit a device while the store is away. Keep the OpenBao CRL `expiry` longer than
+`TEGATA_MAX_OFFLINE_HOURS`, or the gateway refuses every certificate once the CRL runs out.
+
 ## Service identities
 
 Bots and scripts that hold a certificate from another CA the gateway trusts can be
