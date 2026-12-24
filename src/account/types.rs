@@ -36,6 +36,8 @@ pub struct PasskeyRecord {
 #[cfg_attr(test, ts(rename = "Session"))]
 pub struct SessionView {
     pub authenticated: bool,
+    /// The name of the passkey that opened this session, `None` before sign-in.
+    pub passkey: Option<String>,
     pub setup_required: bool,
     pub rp_name: String,
     #[cfg_attr(test, ts(type = "string | null"))]

@@ -27,8 +27,11 @@ pub fn api() -> Router<AppState> {
 
 async fn session(State(app): State<AppState>, jar: CookieJar) -> ApiResult<Json<SessionView>> {
     let setup_required = app.setup_required();
+    let authenticated = is_signed_in(&app, &jar).await?;
+    let token = cookies::session(&jar).filter(|_| authenticated);
     Ok(Json(SessionView {
-        authenticated: is_signed_in(&app, &jar).await?,
+        authenticated,
+        passkey: token.and_then(|t| app.session_passkey(t)),
         setup_required,
         rp_name: app.settings.rp_name.clone(),
         feedback_url: app.settings.feedback_url.clone(),

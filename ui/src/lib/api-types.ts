@@ -1,6 +1,10 @@
 // Generated from the Rust structs: UPDATE_BINDINGS=1 cargo test bindings
 
-export type Session = { authenticated: boolean, setup_required: boolean, rp_name: string, feedback_url: string | null, };
+export type Session = { authenticated: boolean, 
+/**
+ * The name of the passkey that opened this session, `None` before sign-in.
+ */
+passkey: string | null, setup_required: boolean, rp_name: string, feedback_url: string | null, };
 
 export type Passkey = { id: string, name: string, created_at: string, last_used_at: string | null, };
 

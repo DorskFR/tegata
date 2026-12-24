@@ -1067,12 +1067,15 @@ async fn deleting_a_passkey_ends_the_sessions_it_opened() {
     };
     let (thief, owner) = (as_session("thief"), as_session("owner"));
     assert_eq!(thief.json("GET", "/api/devices", None).await.0, StatusCode::OK);
+    assert_eq!(thief.json("GET", "/api/session", None).await.1["passkey"], "lost");
+    assert_eq!(owner.json("GET", "/api/session", None).await.1["passkey"], "kept");
 
     let (status, _, _) =
         owner.call("DELETE", &format!("/api/passkeys/{}", lost.id), None, true).await;
     assert!(status.is_success(), "{status}");
     assert_eq!(thief.json("GET", "/api/devices", None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(owner.json("GET", "/api/devices", None).await.0, StatusCode::OK);
+    assert_eq!(thief.json("GET", "/api/session", None).await.1["passkey"], Value::Null);
 }
 
 fn challenge_cookie(headers: &header::HeaderMap) -> String {
@@ -1989,6 +1992,7 @@ async fn session_config_and_install_link_keep_their_shape() {
     let session = |authenticated: bool, setup_required: bool| {
         json!({
             "authenticated": authenticated,
+            "passkey": null,
             "setup_required": setup_required,
             "rp_name": h.app.settings.rp_name,
             "feedback_url": null,

@@ -165,6 +165,12 @@ impl App {
         self.session_is_live(&sha256_hex(token.as_bytes())).await
     }
 
+    /// The name of the passkey that opened the session. Says nothing about whether the session
+    /// is still valid.
+    pub fn session_passkey(&self, token: &str) -> Option<String> {
+        resource::session_passkey(&self.db, &sha256_hex(token.as_bytes()))
+    }
+
     pub async fn end_session(&self, token: &str) -> ApiResult<()> {
         resource::end_session(&self.db, &self.clock, &sha256_hex(token.as_bytes())).await
     }
