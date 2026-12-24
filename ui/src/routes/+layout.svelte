@@ -73,6 +73,7 @@
 					{m.nav_apps()}
 				</a>
 				<a
+					class="in-menu"
 					href={resolve('/(app)/passkeys')}
 					aria-current={path.startsWith('/passkeys') ? 'page' : undefined}
 				>
@@ -193,6 +194,9 @@
 		.nav a {
 			padding-inline: var(--sp-2);
 			white-space: nowrap;
+		}
+		.nav a.in-menu {
+			display: none;
 		}
 	}
 </style>
