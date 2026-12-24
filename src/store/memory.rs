@@ -9,6 +9,13 @@ pub struct MemoryStore {
     inner: Mutex<(State, u64)>,
 }
 
+impl MemoryStore {
+    /// Puts back an earlier state, as restoring a backup does.
+    pub async fn restore(&self, state: &State, version: u64) {
+        *self.inner.lock().await = (state.clone(), version);
+    }
+}
+
 #[async_trait]
 impl Store for MemoryStore {
     async fn load(&self) -> anyhow::Result<(State, Option<u64>)> {

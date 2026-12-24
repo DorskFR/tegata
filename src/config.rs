@@ -14,7 +14,10 @@ use crate::backup::{self, Shelf, StateCopy};
 use crate::clock::{self, SharedClock};
 use crate::db::Db;
 use crate::openbao::{self, OpenBao};
-use crate::store::{Away, FileStore, MemoryStore, OpenBaoStore, Store, is_away};
+use crate::store::{
+    Address, Away, FileStore, MemoryStore, OpenBaoSlot, PostgresSlot, Slot, SlotStore, Store,
+    is_away,
+};
 use crate::trust::ca::{Ca, LocalCa, OpenBaoCa};
 use crate::trust::{ConfigMapWriter, SecretShelf};
 use crate::util::{random_token, write_atomic};
@@ -27,6 +30,13 @@ pub enum Backend {
     Openbao,
     /// Local CA, state kept in memory only. For trying things out.
     Memory,
+}
+
+/// Where the `openbao` backend keeps its state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum StateStore {
+    Openbao,
+    Postgres,
 }
 
 #[derive(Debug, Parser)]
@@ -74,6 +84,26 @@ pub struct Cli {
     pub openbao_kv_mount: String,
     #[arg(long, env = "TEGATA_OPENBAO_KV_PATH", default_value = "tegata/state")]
     pub openbao_kv_path: String,
+
+    /// Where the `openbao` backend keeps the state. With `--postgres-host` set, a replica
+    /// started with the other value than before moves the state there first.
+    #[arg(long, env = "TEGATA_STATE_STORE", value_enum, default_value = "openbao")]
+    pub state_store: StateStore,
+    #[arg(long, env = "TEGATA_POSTGRES_HOST")]
+    pub postgres_host: Option<String>,
+    #[arg(long, env = "TEGATA_POSTGRES_PORT", default_value_t = 5432)]
+    pub postgres_port: u16,
+    #[arg(long, env = "TEGATA_POSTGRES_DATABASE", default_value = "tegata")]
+    pub postgres_database: String,
+    /// OpenBao path that returns `username` and `password`, read whenever a connection needs
+    /// them, e.g. `database/static-creds/tegata`.
+    #[arg(long, env = "TEGATA_POSTGRES_CREDENTIALS")]
+    pub postgres_credentials: Option<String>,
+
+    /// Emergency, when the Postgres database is lost: takes the state from the saved copy into
+    /// OpenBao, however old the copy is. Sessions and install links are gone.
+    #[arg(long, env = "TEGATA_STATE_FROM_COPY", default_value_t = false)]
+    pub state_from_copy: bool,
 
     #[arg(long, env = "TEGATA_DEFAULT_VALIDITY_DAYS", default_value_t = 365)]
     pub default_validity_days: u32,
@@ -174,7 +204,21 @@ impl Fallback<'_> {
         let opened = tokio::time::timeout(wait, Db::open(store.clone())).await;
         let err = match opened.unwrap_or_else(|_| Err(Away.into())) {
             Err(err) if is_away(&err) => err,
-            settled => return settled,
+            Err(err) => return Err(err),
+            Ok(db) => {
+                let known = db.confirmed().map(|(_, version, _)| version);
+                if let Ok((copy, _)) = self.copy().await
+                    && known.is_some_and(|known| known < copy.version)
+                {
+                    tracing::error!(
+                        ?known,
+                        copy = copy.version,
+                        "accepted an older state than the saved copy holds, as after a restore: \
+                         check it for revocations and groups that are missing"
+                    );
+                }
+                return Ok(db);
+            }
         };
         let (copy, age) = self.copy().await.with_context(|| format!("{err:#}"))?;
         tracing::error!(error = ?err, ?age, "the state store is away: starting on the saved copy");
@@ -242,6 +286,46 @@ impl Cli {
         };
         let ca = self.openbao_ca_cert.as_ref().map(std::fs::read).transpose()?;
         Ok(Arc::new(OpenBao::new(addr, auth, ca.as_deref())?))
+    }
+
+    fn state_in(
+        &self,
+        bao: &Arc<OpenBao>,
+        place: Option<&Arc<dyn Shelf>>,
+    ) -> anyhow::Result<Arc<dyn Store>> {
+        let openbao: Arc<dyn Slot> = Arc::new(OpenBaoSlot::new(
+            bao.clone(),
+            self.openbao_kv_mount.clone(),
+            self.openbao_kv_path.clone(),
+        ));
+        let Some(host) = self.postgres_host.clone() else {
+            if self.state_store == StateStore::Postgres {
+                bail!("TEGATA_STATE_STORE=postgres needs TEGATA_POSTGRES_HOST");
+            }
+            if self.state_from_copy {
+                let place =
+                    place.context("TEGATA_STATE_FROM_COPY needs TEGATA_STATE_COPY_SECRET")?;
+                return Ok(Arc::new(SlotStore::from_copy(openbao, place.clone())));
+            }
+            return Ok(Arc::new(SlotStore::new(openbao, None, place.cloned())));
+        };
+        if self.state_from_copy {
+            bail!("TEGATA_STATE_FROM_COPY gives up the database: unset TEGATA_POSTGRES_HOST");
+        }
+        let address = Address {
+            host,
+            port: self.postgres_port,
+            database: self.postgres_database.clone(),
+            credentials: self
+                .postgres_credentials
+                .clone()
+                .context("TEGATA_POSTGRES_HOST needs TEGATA_POSTGRES_CREDENTIALS")?,
+        };
+        let postgres: Arc<dyn Slot> = Arc::new(PostgresSlot::new(bao.clone(), address));
+        Ok(Arc::new(match self.state_store {
+            StateStore::Openbao => SlotStore::new(openbao, Some(postgres), place.cloned()),
+            StateStore::Postgres => SlotStore::new(postgres, Some(openbao), place.cloned()),
+        }))
     }
 
     fn trust_writer(&self) -> anyhow::Result<Option<ConfigMapWriter>> {
@@ -342,11 +426,7 @@ impl Cli {
                     store_wait = WAIT_AGAIN;
                 }
                 (
-                    Arc::new(OpenBaoStore::new(
-                        bao.clone(),
-                        self.openbao_kv_mount.clone(),
-                        self.openbao_kv_path.clone(),
-                    )),
+                    self.state_in(&bao, place.as_ref())?,
                     Arc::new(OpenBaoCa::new(
                         bao,
                         self.openbao_pki_mount.clone(),

@@ -92,6 +92,42 @@ Port 8081 (`TEGATA_AUTHZ_LISTEN`) only serves `/authz`; keep it off public route
 While migrating from another CA, `TEGATA_AUTHZ_ALLOW_UNKNOWN=true` lets certificates
 tegata did not issue through.
 
+## State in Postgres
+
+With `TEGATA_STATE_STORE=postgres` the same document is one row in Postgres, still written with
+compare-and-set. OpenBao keeps the CA. tegata reads the database password from OpenBao when it
+opens a connection, so an OpenBao static role can rotate it without a restart, and open
+connections go on while OpenBao is sealed. The connection is not encrypted: keep the database
+inside a network you trust.
+
+To move the state, with every replica on 0.17 or later and `TEGATA_STATE_COPY_SECRET` set:
+
+1. Set the `TEGATA_POSTGRES_*` variables and roll out. Nothing moves yet.
+2. Set `TEGATA_STATE_STORE=postgres` and roll out. The first new replica copies the state,
+   marks it as moved in OpenBao and only then uses the copy in Postgres. Replicas of the
+   previous rollout go on checking certificates and refuse changes until they are replaced.
+
+The way back is the same with `TEGATA_STATE_STORE=openbao`: the newest state moves back. The
+move can break off at any point and is finished by the next replica that starts.
+
+If the database is lost, unset `TEGATA_POSTGRES_HOST`, set `TEGATA_STATE_STORE=openbao` and,
+for one rollout, `TEGATA_STATE_FROM_COPY=true`: tegata takes every device, app rule and
+revocation from the saved copy, but sessions and install links are gone. The document left in
+OpenBao is not used, because it is from before the move and would admit devices revoked since.
+If OpenBao says the old document was deleted there, delete its metadata first. Do this only
+when no replica can reach the database any more, or a revocation made there
+afterwards is lost: scale tegata to zero and stop the database first. Device owners are not in
+the copy either.
+
+If Postgres fails before the state has moved, new replicas refuse to start and the previous
+ones stay. If those are gone too, set `TEGATA_STATE_STORE=openbao`: the state is still there.
+After changing the address of the database, check that signing in works: once the state has
+moved, a wrong address looks like an outage, and replicas run on the saved copy. For a first
+installation start all replicas with the same `TEGATA_STATE_STORE`.
+
+Before going back to a version older than 0.17, move the state back to OpenBao. Older versions
+find no state in a document that was moved away and do not start.
+
 ## When the state store is away
 
 Without its store tegata refuses every check after `TEGATA_MAX_STATE_AGE_SECONDS`, because
@@ -108,8 +144,9 @@ a revocation made on another replica could be missing. With
   replica lost it, that one stays in the Service, so about half of these requests fail.
 - A store that answers with a refusal or an unreadable state is not away: the replica does
   not start, as without the copy.
-- After restoring an older OpenBao snapshot, replicas running on the copy refuse it and log an
-  error, because newer revocations could be missing. Check, then restart them to accept it.
+- After restoring an older state, from an OpenBao snapshot or a database backup, running
+  replicas refuse it and log an error, because newer revocations could be missing. Check, then
+  restart them to accept it.
 
 Create the Secret empty and let tegata's service account reach only that one:
 
