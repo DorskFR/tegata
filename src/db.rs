@@ -450,4 +450,16 @@ mod tests {
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(store.load().await.unwrap().1, Some(2));
     }
+
+    /// Between the commit and the confirmation of the first load the age is still unknown.
+    #[tokio::test]
+    async fn a_state_never_confirmed_is_not_reported_with_an_age() {
+        let store = Arc::new(MemoryStore::default());
+        let db = Db::from_copy(store.clone(), State::default(), 1, Duration::ZERO);
+        db.commit(Arc::new(State::default()), Some(2));
+        assert!(!db.current().from_copy);
+        assert!(db.confirmed().is_none());
+        db.confirm(Instant::now());
+        assert_eq!(db.confirmed().unwrap().1, 2);
+    }
 }
