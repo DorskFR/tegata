@@ -19,7 +19,7 @@ const REWRITE_AFTER: Duration = Duration::minutes(10);
 const CLOCK_SKEW: Duration = Duration::minutes(5);
 /// How long the store may be silent before the copy is read as well.
 const STORE_SILENT: std::time::Duration = std::time::Duration::from_secs(10);
-const REPORT_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+const REPORT_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Where the copy lies. `revision` makes a write fail when somebody wrote in between.
 #[async_trait]
