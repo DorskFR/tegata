@@ -3,6 +3,7 @@ pub mod account;
 pub mod api;
 pub mod app;
 pub mod apps;
+pub mod backup;
 #[cfg(test)]
 mod bindings;
 pub mod clock;
@@ -73,9 +74,9 @@ pub fn authz_router(app: AppState) -> Router {
         .with_state(app)
 }
 
-/// Readiness: not ready while the state is too old to decide on.
+/// Readiness: not ready while the state is too old to check certificates with.
 async fn ready(State(app): State<AppState>) -> Response {
-    if app.state_is_fresh() {
+    if app.can_admit() {
         "ok".into_response()
     } else {
         (axum::http::StatusCode::SERVICE_UNAVAILABLE, "state is stale").into_response()
@@ -118,6 +119,28 @@ pub fn spawn_background(app: AppState, crl_every: Duration) {
             tick.tick().await;
             if let Err(err) = refresher.db.refresh().await {
                 tracing::warn!(error = ?err, "refreshing state failed");
+            }
+        }
+    });
+    let copier = app.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(err) = copier.save_copy().await {
+                tracing::warn!(error = ?err, "saving the copy of the state failed");
+            }
+        }
+    });
+    let follower = app.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(10));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(err) = follower.follow_copy().await {
+                tracing::error!(error = ?err, "the state store is away and the saved copy is no help");
             }
         }
     });

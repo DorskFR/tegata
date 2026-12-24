@@ -13,7 +13,13 @@ pub const MISS_RELOAD_INTERVAL: Duration = Duration::from_secs(1);
 /// Enough to get through while another replica keeps writing, and still over within seconds.
 const WRITE_ATTEMPTS: u64 = 20;
 
-type Snapshot = (Arc<State>, Option<u64>);
+#[derive(Clone)]
+struct Snapshot {
+    state: Arc<State>,
+    version: Option<u64>,
+    /// Taken from the copy, which lacks sessions and install links: never written back.
+    from_copy: bool,
+}
 
 /// Cached state with serialized, compare-and-set writes. Readers get the last committed
 /// snapshot and never wait on the store.
@@ -24,8 +30,14 @@ pub struct Db {
     writer: Mutex<()>,
     /// When the last completed load started.
     loaded_at: Mutex<Instant>,
-    /// When a load or save last succeeded.
-    confirmed_at: std::sync::Mutex<Instant>,
+    /// When a load or save last succeeded; `None` when the store never answered.
+    confirmed_at: std::sync::Mutex<Option<Instant>>,
+    /// When the copy was last read, and how old the state in it was then.
+    copy_read: std::sync::Mutex<Option<(Instant, Duration)>>,
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Db {
@@ -34,34 +46,93 @@ impl Db {
         let (state, version) = store.load().await?;
         Ok(Self {
             store,
-            snapshot: RwLock::new((Arc::new(state), version)),
+            snapshot: RwLock::new(Snapshot { state: Arc::new(state), version, from_copy: false }),
             writer: Mutex::new(()),
             loaded_at: Mutex::new(started),
-            confirmed_at: std::sync::Mutex::new(started),
+            confirmed_at: std::sync::Mutex::new(Some(started)),
+            copy_read: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Starts on a copy whose state was confirmed `age` ago, while the store does not answer.
+    pub fn from_copy(store: Arc<dyn Store>, state: State, version: u64, age: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            store,
+            snapshot: RwLock::new(Snapshot {
+                state: Arc::new(state),
+                version: Some(version),
+                from_copy: true,
+            }),
+            writer: Mutex::new(()),
+            loaded_at: Mutex::new(now),
+            confirmed_at: std::sync::Mutex::new(None),
+            copy_read: std::sync::Mutex::new(Some((now, age))),
+        }
+    }
+
+    /// Takes over a copy unless it is older than what is known here. Sessions and links, which
+    /// it lacks, stay as they were known.
+    pub fn adopt(&self, mut state: State, version: u64, age: Duration, differs: bool) {
+        let mut current = self.snapshot.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match current.version {
+            Some(known) if version == known && !differs => {}
+            Some(known) if version >= known => {
+                if differs {
+                    tracing::warn!(known, version, "took over a changed state from the saved copy");
+                }
+                state.sessions.clone_from(&current.state.sessions);
+                state.enrollments.clone_from(&current.state.enrollments);
+                *current =
+                    Snapshot { state: Arc::new(state), version: Some(version), from_copy: true };
+            }
+            _ => return,
+        }
+        *lock(&self.copy_read) = Some((Instant::now(), age));
     }
 
     /// How long since the store last answered a load or save.
     pub fn state_age(&self) -> Duration {
-        self.confirmed_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed()
+        lock(&self.confirmed_at).map_or(Duration::MAX, |at| at.elapsed())
+    }
+
+    /// How old the state is at most, whether the store or the copy confirmed it.
+    pub fn admission_age(&self) -> Duration {
+        let copy = *lock(&self.copy_read);
+        let copy = copy.map_or(Duration::MAX, |(at, age)| age.saturating_add(at.elapsed()));
+        self.state_age().min(copy)
+    }
+
+    /// The state, its version and age, when it came from the store.
+    pub fn confirmed(&self) -> Option<(Arc<State>, u64, Duration)> {
+        let age = self.state_age();
+        let current = self.current();
+        if current.from_copy {
+            return None;
+        }
+        Some((current.state, current.version?, age))
     }
 
     fn confirm(&self, at: Instant) {
-        let mut confirmed =
-            self.confirmed_at.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        *confirmed = (*confirmed).max(at);
+        let mut confirmed = lock(&self.confirmed_at);
+        *confirmed = (*confirmed).max(Some(at));
     }
 
     pub fn read(&self) -> Arc<State> {
-        self.current().0
+        self.current().state
     }
 
     fn current(&self) -> Snapshot {
         self.snapshot.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    fn commit(&self, next: Snapshot) {
-        *self.snapshot.write().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+    /// Replaces what is known by what the store holds, unless a newer copy arrived meanwhile.
+    fn commit(&self, state: Arc<State>, version: Option<u64>) {
+        let mut current = self.snapshot.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if current.from_copy && version < current.version {
+            return;
+        }
+        *current = Snapshot { state, version, from_copy: false };
     }
 
     /// Picks up writes made by other replicas. Never moves the cache backwards.
@@ -91,16 +162,34 @@ impl Db {
 
     async fn load_newer(&self) -> anyhow::Result<()> {
         let _writer = self.writer.lock().await;
+        self.load_locked().await
+    }
+
+    /// The caller holds `writer`.
+    async fn load_locked(&self) -> anyhow::Result<()> {
         let started = Instant::now();
         let (state, version) = self.store.load().await?;
-        self.confirm(started);
-        let newer = match (version, self.current().1) {
+        let current = self.current();
+        let newer = match (version, current.version) {
+            (Some(new), Some(old)) if current.from_copy => {
+                if new < old {
+                    tracing::error!(
+                        new,
+                        old,
+                        "the store holds an older state than the saved copy, as after a restore: \
+                         check it for revocations that are missing, then restart tegata to accept it"
+                    );
+                    anyhow::bail!("the store is at version {new}, the copy at {old}");
+                }
+                true
+            }
             (Some(new), Some(old)) => new > old,
             _ => true,
         };
         if newer {
-            self.commit((Arc::new(state), version));
+            self.commit(Arc::new(state), version);
         }
+        self.confirm(started);
         Ok(())
     }
 
@@ -111,7 +200,14 @@ impl Db {
         E: From<anyhow::Error>,
     {
         let _writer = self.writer.lock().await;
-        let (mut base, mut version) = self.current();
+        if self.current().from_copy {
+            self.load_locked().await?;
+        }
+        let current = self.current();
+        if current.from_copy {
+            return Err(anyhow!("the state store is behind the saved copy").into());
+        }
+        let (mut base, mut version) = (current.state, current.version);
         for attempt in 0..WRITE_ATTEMPTS {
             let mut next = State::clone(&*base);
             let out = f(&mut next)?;
@@ -119,7 +215,7 @@ impl Db {
             match self.store.save(&next, version).await {
                 Ok(saved) => {
                     self.confirm(started);
-                    self.commit((Arc::new(next), version.map(|_| saved)));
+                    self.commit(Arc::new(next), version.map(|_| saved));
                     return Ok(out);
                 }
                 Err(SaveError::Conflict) => {
@@ -129,7 +225,7 @@ impl Db {
                     let (state, loaded) = self.store.load().await?;
                     self.confirm(started);
                     (base, version) = (Arc::new(state), loaded);
-                    self.commit((base.clone(), version));
+                    self.commit(base.clone(), version);
                 }
                 Err(SaveError::Other(err)) => return Err(err.into()),
             }

@@ -7,6 +7,7 @@ use url::Url;
 
 use crate::access::Identities;
 use crate::account::Auth;
+use crate::backup::{Shelf, StateCopy};
 use crate::clock::SharedClock;
 use crate::db::Db;
 use crate::devices::Seen;
@@ -28,8 +29,10 @@ pub struct Settings {
     pub extra_ca_pem: Vec<String>,
     pub extra_crl_pem: Vec<String>,
     pub setup_token: String,
-    /// Oldest state `/authz`, the admin API and readiness accept before refusing.
+    /// Oldest state the admin API accepts before refusing.
     pub max_state_age: std::time::Duration,
+    /// Oldest state `/authz` and readiness accept: longer only when a copy is kept.
+    pub max_offline: std::time::Duration,
     /// Proxies in front of Envoy that append to `X-Forwarded-For`.
     pub trusted_hops: usize,
     pub feedback_url: Option<Url>,
@@ -62,6 +65,8 @@ pub struct App {
     pub(crate) seen: Mutex<HashMap<String, Seen>>,
     pub(crate) hosts_seen: Mutex<HashMap<String, OffsetDateTime>>,
     pub(crate) publish_lock: Mutex<()>,
+    pub(crate) shelf: Option<Arc<dyn Shelf>>,
+    pub(crate) last_copy: Mutex<Option<StateCopy>>,
 }
 
 pub type AppState = Arc<App>;
@@ -88,12 +93,24 @@ impl App {
             seen: Mutex::new(HashMap::new()),
             hosts_seen: Mutex::new(HashMap::new()),
             publish_lock: Mutex::new(()),
+            shelf: None,
+            last_copy: Mutex::new(None),
         }
+    }
+
+    pub fn with_shelf(mut self, shelf: Option<Arc<dyn Shelf>>) -> Self {
+        self.shelf = shelf;
+        self
     }
 
     /// Whether the state is recent enough to decide on; past `max_state_age` revocations
     /// made on other replicas may be missing.
     pub fn state_is_fresh(&self) -> bool {
         self.db.state_age() <= self.settings.max_state_age
+    }
+
+    /// Whether certificates may still be checked against the last known state.
+    pub fn can_admit(&self) -> bool {
+        self.db.admission_age() <= self.settings.max_offline
     }
 }

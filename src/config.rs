@@ -10,12 +10,13 @@ use url::Url;
 use crate::access::Identities;
 use crate::account::Auth;
 use crate::app::{App, Settings};
+use crate::backup::{self, Shelf};
 use crate::clock::{self, SharedClock};
 use crate::db::Db;
 use crate::openbao::{self, OpenBao};
-use crate::store::{FileStore, MemoryStore, OpenBaoStore, Store};
-use crate::trust::ConfigMapWriter;
+use crate::store::{Away, FileStore, MemoryStore, OpenBaoStore, Store, is_away};
 use crate::trust::ca::{Ca, LocalCa, OpenBaoCa};
+use crate::trust::{ConfigMapWriter, SecretShelf};
 use crate::util::{random_token, write_atomic};
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -107,10 +108,17 @@ pub struct Cli {
     pub extra_crl_files: Vec<PathBuf>,
     #[arg(long, env = "TEGATA_CRL_REFRESH_MINUTES", default_value_t = 60)]
     pub crl_refresh_minutes: u64,
-    /// `/authz` answers 503 and readiness fails when the state could not be reloaded for
-    /// this long.
+    /// The admin API answers 503 when the state could not be reloaded for this long, and so
+    /// do `/authz` and readiness unless `--state-copy-secret` is set.
     #[arg(long, env = "TEGATA_MAX_STATE_AGE_SECONDS", default_value_t = 30)]
     pub max_state_age_seconds: u64,
+    /// `namespace/name` of an existing Secret for a copy of devices, apps and the CA
+    /// certificate, so that `/authz` goes on while the state cannot be reached.
+    #[arg(long, env = "TEGATA_STATE_COPY_SECRET")]
+    pub state_copy_secret: Option<String>,
+    /// With `--state-copy-secret`: `/authz` refuses once the last known state is this old.
+    #[arg(long, env = "TEGATA_MAX_OFFLINE_HOURS", default_value_t = 24)]
+    pub max_offline_hours: u64,
     /// Proxies in front of the gateway that append to `X-Forwarded-For`; the client IP is
     /// the entry this many places from the end.
     #[arg(long, env = "TEGATA_TRUSTED_HOPS", default_value_t = 0)]
@@ -119,6 +127,12 @@ pub struct Cli {
     #[arg(long, env = "TEGATA_FEEDBACK_URL", default_value = "")]
     pub feedback_url: String,
 }
+
+const WAIT_FOR_OPENBAO: std::time::Duration = std::time::Duration::from_secs(60);
+/// Short, because a copy can take over and every site waits for this pod.
+const WAIT_WITH_COPY: std::time::Duration = std::time::Duration::from_secs(15);
+/// For the store once OpenBao was found to be away: the liveness probe is waiting too.
+const WAIT_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether `addr` is http:// to anything but a loopback host.
 fn plaintext_remote(addr: &str) -> anyhow::Result<bool> {
@@ -183,7 +197,17 @@ impl Cli {
     }
 
     pub async fn build(self) -> anyhow::Result<App> {
-        self.build_with(None, clock::system()).await
+        let shelf = self
+            .state_copy_secret
+            .as_deref()
+            .map(|target| {
+                let (ns, name) = target
+                    .split_once('/')
+                    .context("TEGATA_STATE_COPY_SECRET must be namespace/name")?;
+                anyhow::Ok(Arc::new(SecretShelf::in_cluster(ns, name)?) as Arc<dyn Shelf>)
+            })
+            .transpose()?;
+        self.build_on(None, shelf, clock::system()).await
     }
 
     pub async fn build_with_store(self, shared: Option<Arc<dyn Store>>) -> anyhow::Result<App> {
@@ -196,6 +220,31 @@ impl Cli {
         shared: Option<Arc<dyn Store>>,
         clock: SharedClock,
     ) -> anyhow::Result<App> {
+        self.build_on(shared, None, clock).await
+    }
+
+    pub async fn build_on(
+        self,
+        shared: Option<Arc<dyn Store>>,
+        shelf: Option<Arc<dyn Shelf>>,
+        clock: SharedClock,
+    ) -> anyhow::Result<App> {
+        if shelf.is_some() && matches!(self.backend, Backend::Local) {
+            bail!(
+                "a copy of the state needs a store with versions, which the local backend is not"
+            );
+        }
+        let max_state_age = std::time::Duration::from_secs(self.max_state_age_seconds.max(1));
+        let max_offline = if shelf.is_some() {
+            std::time::Duration::from_secs(self.max_offline_hours.max(1).saturating_mul(3600))
+        } else {
+            max_state_age
+        };
+        let saved = async || {
+            let shelf = shelf.as_deref().context("no copy is kept")?;
+            backup::load(shelf, clock.now(), max_offline).await
+        };
+        let mut store_wait = WAIT_WITH_COPY;
         let (store, ca): (Arc<dyn Store>, Arc<dyn Ca>) = match self.backend {
             Backend::Local => (
                 Arc::new(FileStore::new(self.data_dir.join("state.json"))),
@@ -211,20 +260,39 @@ impl Cli {
             ),
             Backend::Openbao => {
                 let bao = self.openbao()?;
+                let mount = &self.openbao_pki_mount;
+                let patience = if shelf.is_some() { WAIT_WITH_COPY } else { WAIT_FOR_OPENBAO };
+                let ca_pem = match OpenBaoCa::fetch_ca(&bao, mount, patience).await {
+                    Ok(pem) => pem,
+                    Err(err) => {
+                        let copy = if is_away(&err) { saved().await } else { Err(err) };
+                        match copy {
+                            Ok((copy, _)) => {
+                                tracing::error!(
+                                    "OpenBao is away: the CA certificate comes from the saved copy"
+                                );
+                                store_wait = WAIT_AGAIN;
+                                copy.ca_pem
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = ?err, "no CA certificate yet");
+                                OpenBaoCa::fetch_ca(&bao, mount, WAIT_FOR_OPENBAO).await?
+                            }
+                        }
+                    }
+                };
                 (
                     Arc::new(OpenBaoStore::new(
                         bao.clone(),
                         self.openbao_kv_mount.clone(),
                         self.openbao_kv_path.clone(),
                     )),
-                    Arc::new(
-                        OpenBaoCa::new(
-                            bao,
-                            self.openbao_pki_mount.clone(),
-                            self.openbao_pki_role.clone(),
-                        )
-                        .await?,
-                    ),
+                    Arc::new(OpenBaoCa::new(
+                        bao,
+                        self.openbao_pki_mount.clone(),
+                        self.openbao_pki_role.clone(),
+                        ca_pem,
+                    )?),
                 )
             }
         };
@@ -279,7 +347,8 @@ impl Cli {
             extra_ca_pem: read_all(&self.extra_ca_files)?,
             extra_crl_pem: read_all(&self.extra_crl_files)?,
             setup_token,
-            max_state_age: std::time::Duration::from_secs(self.max_state_age_seconds.max(1)),
+            max_state_age,
+            max_offline,
             trusted_hops: self.trusted_hops,
             feedback_url: match self.feedback_url.trim() {
                 "" => None,
@@ -287,12 +356,30 @@ impl Cli {
             },
         };
         let identities = Identities::open(self.service_identities.clone())?;
-        let db = Arc::new(Db::open(store).await?);
+        let opened = if shelf.is_some() {
+            tokio::time::timeout(store_wait, Db::open(store.clone()))
+                .await
+                .unwrap_or_else(|_| Err(Away.into()))
+        } else {
+            Db::open(store.clone()).await
+        };
+        let db = Arc::new(match opened {
+            Ok(db) => db,
+            Err(err) if !is_away(&err) => return Err(err),
+            Err(err) => {
+                let (copy, age) = saved().await.with_context(|| format!("{err:#}"))?;
+                tracing::error!(error = ?err, ?age, "the state store is away: starting on the saved copy");
+                Db::from_copy(store, copy.state, copy.version, age)
+            }
+        });
         let auth = Auth::new(&settings.public_url, &settings.rp_name, db.clone(), clock.clone())?;
         if db.read().passkeys.is_empty() && configured_token.is_none() {
             self.hand_out_setup_token(&settings.setup_token).await;
         }
-        App::new(settings, db, ca, auth, trust, identities, clock).with_default_deny().await
+        App::new(settings, db, ca, auth, trust, identities, clock)
+            .with_shelf(shelf)
+            .with_default_deny()
+            .await
     }
 }
 

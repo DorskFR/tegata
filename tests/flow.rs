@@ -2635,3 +2635,371 @@ async fn a_replayed_first_write_is_served_not_burnt() {
     assert!(headers.contains_key(header::CONTENT_DISPOSITION) && body[0] == 0x30);
     assert_eq!(h.call("GET", &uri, None, false).await.0, StatusCode::NOT_FOUND);
 }
+
+/// A store that can be cut off from one replica only.
+struct Line {
+    store: Arc<dyn tegata::store::Store>,
+    cut: std::sync::atomic::AtomicBool,
+}
+
+impl Line {
+    fn cut(&self, cut: bool) {
+        self.cut.store(cut, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn check(&self) -> anyhow::Result<()> {
+        if self.cut.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(tegata::store::Away.into());
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl tegata::store::Store for Line {
+    async fn load(&self) -> anyhow::Result<(tegata::model::State, Option<u64>)> {
+        self.check()?;
+        self.store.load().await
+    }
+
+    async fn save(
+        &self,
+        state: &tegata::model::State,
+        version: Option<u64>,
+    ) -> Result<u64, tegata::store::SaveError> {
+        self.check()?;
+        self.store.save(state, version).await
+    }
+}
+
+type Shelf = Arc<tegata::backup::MemoryShelf>;
+
+/// Replicas on one store and one shelf, each with its own line to the store.
+struct House {
+    store: Arc<dyn tegata::store::Store>,
+    shelf: Shelf,
+    clock: Arc<tegata::clock::FakeClock>,
+}
+
+impl House {
+    fn new() -> Self {
+        Self {
+            store: Arc::new(tegata::store::MemoryStore::default()),
+            shelf: Shelf::default(),
+            clock: tegata::clock::FakeClock::starting_now(),
+        }
+    }
+
+    async fn start(&self, cut: bool) -> anyhow::Result<(Harness, Arc<Line>)> {
+        let line = Arc::new(Line { store: self.store.clone(), cut: cut.into() });
+        let dir = temp_dir("house");
+        let built = cli_with(&dir, &[])
+            .build_on(Some(line.clone()), Some(self.shelf.clone()), self.clock.clone())
+            .await;
+        let h = Harness { app: Arc::new(built?), dir, cookie: String::new() };
+        Ok((h, line))
+    }
+
+    /// Both clocks: the wall clock and the one ages are measured with.
+    async fn pass(&self, by: std::time::Duration) {
+        tokio::time::advance(by).await;
+        self.clock.advance(by.try_into().unwrap());
+    }
+
+    async fn copy(&self) -> Value {
+        use tegata::backup::Shelf as _;
+        let envelope: Value =
+            serde_json::from_str(&self.shelf.get().await.unwrap().0.expect("a copy")).unwrap();
+        serde_json::from_str(envelope["copy"].as_str().unwrap()).unwrap()
+    }
+
+    async fn shelve(&self, body: &str) {
+        use tegata::backup::Shelf as _;
+        let (_, revision) = self.shelf.get().await.unwrap();
+        assert!(self.shelf.put(body, &revision).await.unwrap());
+    }
+}
+
+async fn ready(h: &Harness) -> StatusCode {
+    let req = Request::builder().uri("/healthz").body(Body::empty()).unwrap();
+    tegata::router(h.app.clone()).oneshot(req).await.unwrap().status()
+}
+
+/// A first replica with a device, a passkey and a saved copy.
+async fn furnished(house: &House) -> (Harness, Arc<Line>, String) {
+    let (mut h, line) = house.start(false).await.unwrap();
+    h.cookie = format!("tegata_session={}", h.app.open_session(48).await.unwrap());
+    let fp = installed(&h, "phone", &["everyone"]).await;
+    with_passkey(&h, &passkey("key")).await;
+    h.app.save_copy().await.unwrap();
+    (h, line, fp)
+}
+
+const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[tokio::test(start_paused = true)]
+async fn a_running_replica_goes_on_admitting_for_a_day_without_its_store() {
+    let house = House::new();
+    let (h, line, fp) = furnished(&house).await;
+    line.cut(true);
+    for minutes in [1, 60, 22 * 60] {
+        house.pass(MINUTE * minutes).await;
+        assert!(h.app.db.refresh().await.is_err());
+        h.app.follow_copy().await.unwrap();
+        assert_eq!(h.authz(&fp).await, StatusCode::OK);
+        assert_eq!(h.authz("00ff").await, StatusCode::FORBIDDEN, "unknown stays refused");
+        assert_eq!(ready(&h).await, StatusCode::OK, "it has to stay behind the service");
+        let (status, _) = h.json("GET", "/api/devices", None).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "the admin API keeps its limit");
+    }
+    house.pass(MINUTE * 60).await;
+    assert!(h.app.follow_copy().await.is_err(), "the copy is over a day old");
+    assert_eq!(h.authz(&fp).await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(ready(&h).await, StatusCode::SERVICE_UNAVAILABLE);
+
+    line.cut(false);
+    h.app.db.refresh().await.unwrap();
+    assert_eq!(h.authz(&fp).await, StatusCode::OK);
+    assert_eq!(h.json("GET", "/api/devices", None).await.0, StatusCode::OK, "still signed in");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replica_starts_on_the_copy_and_never_writes_it_over_the_store() {
+    let house = House::new();
+    let (first, _, fp) = furnished(&house).await;
+    let created = {
+        let (status, created) =
+            first.json("POST", "/api/devices", Some(json!({"name": "tv"}))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        created
+    };
+    let (second, line) = house.start(true).await.unwrap();
+    assert_eq!(second.authz(&fp).await, StatusCode::OK);
+    assert_eq!(second.authz("00ff").await, StatusCode::FORBIDDEN);
+    assert_eq!(ready(&second).await, StatusCode::OK);
+    let setup = Some(json!({"name": "k", "setup_token": "setup"}));
+    let (status, _) = second.json("POST", "/api/auth/register/start", setup).await;
+    assert_ne!(status, StatusCode::OK, "a copy never opens the first setup again");
+    assert!(second.app.flush_seen().await.is_err());
+    second.app.save_copy().await.unwrap();
+
+    line.cut(false);
+    second.app.flush_seen().await.unwrap();
+    let (state, _) = house.store.load().await.unwrap();
+    assert_eq!((state.sessions.len(), state.enrollments.len()), (1, 1), "nothing was wiped");
+    assert_eq!(state.devices.len(), 2);
+    let link = format!("/api/enroll/{}", token_of(&created));
+    assert_eq!(second.json("GET", &link, None).await.0, StatusCode::OK);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_revocation_reaches_a_replica_that_lost_the_store() {
+    let house = House::new();
+    let (first, _, fp) = furnished(&house).await;
+    let (second, line) = house.start(false).await.unwrap();
+    line.cut(true);
+    house.pass(MINUTE).await;
+    first.app.db.refresh().await.unwrap();
+    let id = first.app.db.read().devices[0].id;
+    let (status, _) = first.json("POST", &format!("/api/devices/{id}/revoke"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    first.app.save_copy().await.unwrap();
+    assert_eq!(second.authz(&fp).await, StatusCode::OK, "not yet");
+    second.app.follow_copy().await.unwrap();
+    assert_eq!(second.authz(&fp).await, StatusCode::FORBIDDEN);
+    let (third, _) = house.start(true).await.unwrap();
+    assert_eq!(third.authz(&fp).await, StatusCode::FORBIDDEN, "nor on a fresh start");
+    line.cut(false);
+    second.app.db.refresh().await.unwrap();
+    assert_eq!(second.authz(&fp).await, StatusCode::FORBIDDEN);
+    assert_eq!(second.app.db.read().sessions.len(), 1, "the sessions are back");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_revocation_without_the_store_is_refused_and_not_pretended() {
+    let house = House::new();
+    let (h, line, fp) = furnished(&house).await;
+    line.cut(true);
+    let id = h.app.db.read().devices[0].id;
+    let (status, _) = h.json("POST", &format!("/api/devices/{id}/revoke"), None).await;
+    assert!(status.is_server_error(), "{status}");
+    assert_eq!(h.authz(&fp).await, StatusCode::OK);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unusable_copy_never_starts_a_replica() {
+    use tegata::backup::{Shelf as _, StateCopy};
+    let house = House::new();
+    assert!(house.start(true).await.is_err(), "nothing saved yet");
+    let (_h, _, fp) = furnished(&house).await;
+    let good = house.shelf.get().await.unwrap().0.unwrap();
+    let other = good.replacen(&fp, &"0".repeat(64), 1);
+    assert_ne!(other, good);
+    let copy: StateCopy = serde_json::from_value(house.copy().await).unwrap();
+    let changed = |change: &dyn Fn(&mut StateCopy)| {
+        let mut copy = copy.clone();
+        change(&mut copy);
+        copy.seal().unwrap()
+    };
+    let bad = [
+        ("empty", String::new()),
+        ("an empty object", "{}".into()),
+        ("cut short", good[..good.len() / 2].to_owned()),
+        ("one fingerprint changed", other),
+        ("no passkey", changed(&|c| c.state.passkeys.clear())),
+        ("before default deny", changed(&|c| c.state.default_deny = false)),
+        ("no CA certificate", changed(&|c| c.ca_pem.clear())),
+        ("from the future", changed(&|c| c.saved_at += time::Duration::hours(1))),
+        ("a day old", changed(&|c| c.saved_at -= time::Duration::hours(25))),
+    ];
+    for (what, body) in bad {
+        house.shelve(&body).await;
+        assert!(house.start(true).await.is_err(), "{what}");
+    }
+    house.shelve(&good).await;
+    assert!(house.start(true).await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_copy_holds_no_session_link_or_sighting_and_is_renewed() {
+    let house = House::new();
+    let (h, _, fp) = furnished(&house).await;
+    h.json("POST", "/api/devices", Some(json!({"name": "tv"}))).await;
+    h.authz(&fp).await;
+    h.app.flush_seen().await.unwrap();
+    h.app.save_copy().await.unwrap();
+    let copy = house.copy().await;
+    for gone in ["sessions", "enrollments", "ceremonies"] {
+        assert_eq!(copy["state"][gone], json!([]), "{gone}");
+    }
+    assert_eq!(copy["state"]["devices"].as_array().unwrap().len(), 2);
+    assert!(!copy.to_string().contains("203.0.113.7"), "no address");
+    assert!(!copy.to_string().contains("PRIVATE KEY"));
+
+    h.app.save_copy().await.unwrap();
+    assert_eq!(house.copy().await, copy, "unchanged: not written again");
+    house.pass(MINUTE * 11).await;
+    h.app.save_copy().await.unwrap();
+    assert_eq!(house.copy().await, copy, "not while the state itself is old");
+    h.app.db.refresh().await.unwrap();
+    h.app.save_copy().await.unwrap();
+    assert_ne!(house.copy().await["saved_at"], copy["saved_at"]);
+}
+
+#[tokio::test]
+async fn a_replica_starts_while_openbao_is_sealed() {
+    let house = House::new();
+    let (_h, _, fp) = furnished(&house).await;
+    let sealed = axum::Router::new().fallback(|| async {
+        (StatusCode::SERVICE_UNAVAILABLE, r#"{"errors":["Vault is sealed"]}"#)
+    });
+    let (app, took, dir) = start_on(&house, sealed).await;
+    assert!(took.as_secs() < 30, "{took:?}");
+    let app = app.unwrap();
+    let h = Harness { app: Arc::new(app), dir, cookie: "tegata_session=any".into() };
+    assert_eq!(h.authz(&fp).await, StatusCode::OK);
+    assert_eq!(h.authz("00ff").await, StatusCode::FORBIDDEN);
+    assert_eq!(ready(&h).await, StatusCode::OK);
+    let (status, _) = h.json("GET", "/api/devices", None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_after_starting_on_the_copy_keeps_sessions_and_links() {
+    let house = House::new();
+    let (first, _, fp) = furnished(&house).await;
+    let (status, _) = first.json("POST", "/api/devices", Some(json!({"name": "tv"}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    first.app.save_copy().await.unwrap();
+    let version = house.store.load().await.unwrap().1;
+    assert_eq!(Some(house.copy().await["version"].as_u64().unwrap()), version, "the hard case");
+    let (second, line) = house.start(true).await.unwrap();
+    second.authz(&fp).await;
+    line.cut(false);
+    second.app.flush_seen().await.unwrap();
+    let (state, _) = house.store.load().await.unwrap();
+    assert_eq!((state.sessions.len(), state.enrollments.len()), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_store_older_than_the_copy_is_accepted_only_by_a_restart() {
+    let mut house = House::new();
+    let (_h, _, fp) = furnished(&house).await;
+    let (second, _) = house.start(true).await.unwrap();
+    drop(second);
+    let mut old = house.store.load().await.unwrap().0;
+    old.sessions.clear();
+    house.store = Arc::new(tegata::store::MemoryStore::default());
+    house.store.save(&old, Some(0)).await.unwrap();
+    let (second, line) = house.start(true).await.unwrap();
+    line.cut(false);
+    assert!(second.app.db.refresh().await.is_err());
+    assert!(second.app.flush_seen().await.is_ok(), "nothing to write");
+    assert!(second.app.sweep().await.is_err(), "never written over");
+    assert_eq!(second.authz(&fp).await, StatusCode::OK);
+    let (third, _) = house.start(false).await.unwrap();
+    assert_eq!(third.authz(&fp).await, StatusCode::OK);
+    house.pass(MINUTE * 21).await;
+    third.app.db.refresh().await.unwrap();
+    third.app.save_copy().await.unwrap();
+    assert_eq!(house.copy().await["version"], json!(house.store.load().await.unwrap().1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_revocation_is_saved_even_when_the_store_went_away_first() {
+    let house = House::new();
+    let (h, line, fp) = furnished(&house).await;
+    let id = h.app.db.read().devices[0].id;
+    let (status, _) = h.json("POST", &format!("/api/devices/{id}/revoke"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    line.cut(true);
+    house.pass(MINUTE).await;
+    h.app.save_copy().await.unwrap();
+    let (fresh, _) = house.start(true).await.unwrap();
+    assert_eq!(fresh.authz(&fp).await, StatusCode::FORBIDDEN);
+}
+
+/// An OpenBao that treats every request alike.
+async fn start_on(
+    house: &House,
+    openbao: axum::Router,
+) -> (anyhow::Result<App>, std::time::Duration, std::path::PathBuf) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, openbao).await });
+    let dir = temp_dir("openbao");
+    let args = ["--backend", "openbao", "--openbao-addr", &addr, "--openbao-token", "t"];
+    let cli = <Cli as clap::Parser>::parse_from(
+        ["tegata", "--public-url", ORIGIN, "--data-dir", dir.to_str().unwrap()]
+            .into_iter()
+            .chain(args),
+    );
+    let started = std::time::Instant::now();
+    let app = cli.build_on(None, Some(house.shelf.clone()), house.clock.clone()).await;
+    (app, started.elapsed(), dir)
+}
+
+#[tokio::test]
+async fn a_replica_starts_while_openbao_hangs() {
+    let house = House::new();
+    let (_h, _, fp) = furnished(&house).await;
+    let hanging = axum::Router::new().fallback(|| std::future::pending::<StatusCode>());
+    let (app, took, dir) = start_on(&house, hanging).await;
+    assert!(took.as_secs() < 30, "{took:?}");
+    let h = Harness { app: Arc::new(app.unwrap()), dir, cookie: String::new() };
+    assert_eq!(h.authz(&fp).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_replica_that_openbao_refuses_does_not_start_on_the_copy() {
+    let house = House::new();
+    let (first, _, _) = furnished(&house).await;
+    let ca = first.app.ca.ca_pem().to_owned();
+    let refusing = axum::Router::new()
+        .route("/v1/pki/ca/pem", axum::routing::get(|| async { ca }))
+        .fallback(|| async { (StatusCode::FORBIDDEN, r#"{"errors":["permission denied"]}"#) });
+    let (app, _, dir) = start_on(&house, refusing).await;
+    assert!(app.err().expect("refused").to_string().contains("403"));
+    let _ = std::fs::remove_dir_all(dir);
+}

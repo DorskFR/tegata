@@ -8,7 +8,10 @@ use time::{Duration, OffsetDateTime};
 
 use super::{Ca, Issued, pem_not_after, subject_of, validity_of};
 use crate::openbao::OpenBao;
+use crate::store::Away;
 use crate::util::normalize_serial;
+
+const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Issues from an OpenBao PKI role; OpenBao generates the key pair.
 pub struct OpenBaoCa {
@@ -21,24 +24,40 @@ pub struct OpenBaoCa {
 }
 
 impl OpenBaoCa {
-    /// Retries for a minute: a fresh pod may not reach OpenBao until its network policy lands.
-    pub async fn new(bao: Arc<OpenBao>, mount: String, role: String) -> anyhow::Result<Self> {
-        let path = format!("{mount}/ca/pem");
-        let mut attempt = 0;
-        let ca_pem = loop {
-            match bao.get_text(&path).await {
-                Ok(pem) => break pem,
-                Err(err) if attempt < 60 => {
-                    attempt += 1;
-                    tracing::warn!(error = %err, attempt, "OpenBao not reachable yet");
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
-                Err(err) => return Err(err.into()),
-            }
-        };
+    pub fn new(
+        bao: Arc<OpenBao>,
+        mount: String,
+        role: String,
+        ca_pem: String,
+    ) -> anyhow::Result<Self> {
         let subject = subject_of(&ca_pem)?;
         let not_after = pem_not_after(&ca_pem)?;
         Ok(Self { bao, mount, role, ca_pem, subject, not_after })
+    }
+
+    /// Asks every second: a fresh pod may not reach OpenBao until its network policy lands.
+    pub async fn fetch_ca(
+        bao: &OpenBao,
+        mount: &str,
+        patience: std::time::Duration,
+    ) -> anyhow::Result<String> {
+        let path = format!("{mount}/ca/pem");
+        let deadline = tokio::time::Instant::now() + patience;
+        loop {
+            let err = match tokio::time::timeout_at(deadline, bao.get_text(&path)).await {
+                Ok(Ok(pem)) => return Ok(pem),
+                Ok(Err(err)) => anyhow::Error::from(err),
+                Err(_) => {
+                    return Err(anyhow::Error::from(Away)
+                        .context(format!("OpenBao did not answer within {patience:?}")));
+                }
+            };
+            if tokio::time::Instant::now() + RETRY >= deadline {
+                return Err(err);
+            }
+            tracing::warn!(error = %err, "OpenBao not reachable yet");
+            tokio::time::sleep(RETRY).await;
+        }
     }
 }
 
