@@ -14,6 +14,7 @@
 	} from '@dorsk/tsumikit';
 	import { ApiError, api, type Passkey } from '#lib/api';
 	import { registerPasskey } from '#lib/passkeys';
+	import { ReplicatedList } from '#lib/replicated';
 	import { m } from '#paraglide/messages.js';
 
 	let passkeys = $state<Passkey[] | null>(null);
@@ -25,9 +26,16 @@
 	let removing = $state<Passkey | null>(null);
 	let removeBusy = $state(false);
 
+	const list = new ReplicatedList<Passkey>({
+		load: api.passkeys.list,
+		key: (p) => p.id,
+		show: (items) => (passkeys = items),
+		reload: refresh
+	});
+
 	async function refresh() {
 		try {
-			passkeys = await api.passkeys.list();
+			await list.refresh();
 			loadError = '';
 		} catch (e) {
 			loadError = e instanceof Error ? e.message : m.passkeys_load_failed();
@@ -35,6 +43,7 @@
 	}
 	$effect(() => {
 		refresh();
+		return () => list.stop();
 	});
 
 	function openAdd() {
@@ -53,9 +62,9 @@
 		addError = '';
 		try {
 			await registerPasskey(addName.trim());
+			await list.added().catch(refresh);
 			addOpen = false;
 			toasts.ok(m.passkeys_added_toast());
-			await refresh();
 		} catch (err) {
 			addError = err instanceof Error ? err.message : m.passkeys_add_failed();
 		} finally {
@@ -68,9 +77,9 @@
 		removeBusy = true;
 		try {
 			await api.passkeys.remove(removing.id);
+			list.drop(removing.id);
 			toasts.ok(m.passkeys_removed({ name: removing.name }));
 			removing = null;
-			await refresh();
 		} catch (e) {
 			toasts.error(e instanceof ApiError ? e.message : m.passkeys_remove_failed());
 		} finally {

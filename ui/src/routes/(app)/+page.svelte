@@ -19,6 +19,7 @@
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import { revocationPending, revokedToast } from '#lib/devices';
 	import { formatDate, relativeTime, shortFingerprint } from '#lib/format';
+	import { ReplicatedList } from '#lib/replicated';
 	import { m } from '#paraglide/messages.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -37,9 +38,17 @@
 	let confirmBusy = $state(false);
 	let pendingAction = $state<string | null>(null);
 
+	const list = new ReplicatedList<Device>({
+		load: api.devices.list,
+		key: (d) => d.id,
+		order: (d) => d.name.toLowerCase(),
+		show: (items) => (devices = items),
+		reload: refresh
+	});
+
 	async function refresh() {
 		try {
-			devices = await api.devices.list();
+			await list.refresh();
 			loadError = '';
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) {
@@ -56,6 +65,7 @@
 			(c) => (config = c),
 			(e: unknown) => toasts.error(e instanceof Error ? e.message : m.devices_config_failed())
 		);
+		return () => list.stop();
 	});
 
 	$effect(() => {
@@ -90,9 +100,8 @@
 		const device = groupsDevice;
 		if (!device) return;
 		const save = async (confirmed: boolean) => {
-			await api.devices.setGroups(device.id, groups, confirmed);
+			list.put(await api.devices.setGroups(device.id, groups, confirmed));
 			toasts.ok(m.devices_groups_updated({ name: device.name }));
-			await refresh();
 		};
 		groupsBusy = true;
 		try {
@@ -116,13 +125,13 @@
 			const created = dialogDevice
 				? await api.devices.rotate(dialogDevice.id, values.validity_days)
 				: await api.devices.create(values);
+			list.put(created.device);
 			panel = created;
 			toasts.ok(
 				dialogDevice
 					? m.devices_rotation_started()
 					: m.devices_created({ name: created.device.name })
 			);
-			await refresh();
 		} finally {
 			dialogBusy = false;
 		}
@@ -131,8 +140,9 @@
 	async function newLink(device: Device) {
 		pendingAction = device.id;
 		try {
-			panel = await api.devices.newEnrollment(device.id);
-			await refresh();
+			const created = await api.devices.newEnrollment(device.id);
+			list.put(created.device);
+			panel = created;
 		} catch (e) {
 			toasts.error(e instanceof Error ? e.message : m.devices_new_link_failed());
 		} finally {
@@ -146,15 +156,17 @@
 		confirmBusy = true;
 		try {
 			if (kind === 'revoke') {
-				const { message, tone } = revokedToast(await api.devices.revoke(device.id));
+				const revoked = await api.devices.revoke(device.id);
+				list.put(revoked);
+				const { message, tone } = revokedToast(revoked);
 				toasts.show(message, { tone, duration: tone === 'warn' ? 10000 : undefined });
 			} else {
 				await api.devices.remove(device.id);
+				list.drop(device.id);
 				toasts.ok(m.devices_deleted({ name: device.name }));
 				if (panel?.device.id === device.id) panel = null;
 			}
 			confirm = null;
-			await refresh();
 		} catch (e) {
 			toasts.error(e instanceof Error ? e.message : m.devices_action_failed());
 		} finally {

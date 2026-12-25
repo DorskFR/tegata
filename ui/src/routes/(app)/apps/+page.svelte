@@ -19,6 +19,7 @@
 	import GroupBadge from '#lib/components/GroupBadge.svelte';
 	import LockoutConfirm from '#lib/components/LockoutConfirm.svelte';
 	import { normalizeHost } from '#lib/hosts';
+	import { ReplicatedList } from '#lib/replicated';
 	import { m } from '#paraglide/messages.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -41,11 +42,21 @@
 	let removing = $state<App | null>(null);
 	let removeBusy = $state(false);
 
+	const list = new ReplicatedList<App>({
+		load: api.apps.list,
+		key: (a) => a.host,
+		order: (a) => a.host,
+		show: (items) => {
+			apps = items;
+			const hosts = new Set(items.map((a) => a.host));
+			selected = selected.filter((h) => hosts.has(h));
+		},
+		reload: refresh
+	});
+
 	async function refresh() {
 		try {
-			apps = await api.apps.list();
-			const hosts = new Set(apps.map((a) => a.host));
-			selected = selected.filter((h) => hosts.has(h));
+			await list.refresh();
 			loadError = '';
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) {
@@ -61,6 +72,7 @@
 			(c) => (config = c),
 			() => (config = null)
 		);
+		return () => list.stop();
 	});
 
 	function toggle(host: string, on: boolean) {
@@ -78,12 +90,11 @@
 		const hosts = accessApps.map((a) => a.host);
 		const what = hosts.length === 1 ? (hosts[0] ?? '') : m.apps_count({ count: hosts.length });
 		const save = async (confirmed: boolean) => {
-			await api.apps.updateMany(hosts, access, confirmed);
+			list.put(...(await api.apps.updateMany(hosts, access, confirmed)));
 			toasts.ok(
 				access.groups.length ? m.apps_access_saved_toast({ what }) : m.apps_closed_toast({ what })
 			);
 			if (hosts.length > 1) selected = [];
-			await refresh();
 		};
 		accessBusy = true;
 		try {
@@ -111,10 +122,9 @@
 		addBusy = true;
 		addError = '';
 		try {
-			await api.apps.create(host);
+			list.put(await api.apps.create(host));
 			addOpen = false;
 			toasts.ok(m.apps_added({ host }));
-			await refresh();
 		} catch (err) {
 			addError = err instanceof Error ? err.message : m.apps_add_failed();
 		} finally {
@@ -127,9 +137,9 @@
 		removeBusy = true;
 		try {
 			await api.apps.remove(removing.host);
+			list.drop(removing.host);
 			toasts.ok(m.apps_removed({ host: removing.host }));
 			removing = null;
-			await refresh();
 		} catch (e) {
 			toasts.error(e instanceof Error ? e.message : m.apps_remove_failed());
 		} finally {
