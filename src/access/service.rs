@@ -46,7 +46,7 @@ impl App {
                         host: host.unwrap_or_else(|| "(unknown host)".into()),
                     });
                 }
-                AuthzDecision::Allow { device: device.name.clone() }
+                AuthzDecision::Allow { device: device.name.clone(), groups: device.groups.clone() }
             }
             Some((device, cert)) => {
                 tracing::warn!(device = %device.name, serial = %cert.serial, ?ip, state = ?cert.state(t), "rejected a certificate that is no longer valid");
@@ -64,7 +64,7 @@ impl App {
                 if let Some(identity) = self.identities.find(&fingerprint) {
                     if identity.admits(host.as_deref(), rule) {
                         tracing::debug!(identity = %identity.name, ?host, ?ip, "allowed a service identity");
-                        return AuthzDecision::Allow { device: identity.name };
+                        return AuthzDecision::Allow { device: identity.name, groups: Vec::new() };
                     }
                     tracing::info!(identity = %identity.name, ?host, ?ip, "service identity is not allowed on this app");
                     return AuthzDecision::Deny(DenyReason::NotAllowed {

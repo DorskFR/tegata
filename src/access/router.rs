@@ -34,10 +34,10 @@ pub async fn check(State(app): State<AppState>, uri: Uri, headers: HeaderMap) ->
                 ?user_agent,
                 "allowed an unknown certificate"
             );
-            StatusCode::OK.into_response()
+            with_groups(StatusCode::OK.into_response(), &[])
         }
-        AuthzDecision::Allow { device } => {
-            let mut resp = StatusCode::OK.into_response();
+        AuthzDecision::Allow { device, groups } => {
+            let mut resp = with_groups(StatusCode::OK.into_response(), &groups);
             if !device.is_empty() {
                 match HeaderValue::from_str(&header_safe(&device)) {
                     Ok(value) => {
@@ -50,6 +50,16 @@ pub async fn check(State(app): State<AppState>, uri: Uri, headers: HeaderMap) ->
         }
         AuthzDecision::Deny(reason) => denied_page(&reason),
     }
+}
+
+/// Always sent, empty when there are none, so the gateway replaces whatever else is there.
+fn with_groups(mut resp: Response, groups: &[String]) -> Response {
+    let value = HeaderValue::from_str(&groups.join(",")).unwrap_or_else(|err| {
+        tracing::warn!(?groups, %err, "x-tegata-groups left empty");
+        HeaderValue::from_static("")
+    });
+    resp.headers_mut().insert("x-tegata-groups", value);
+    resp
 }
 
 /// Percent-encodes `%` and every byte outside printable ASCII, so any name fits a header.
