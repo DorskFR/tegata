@@ -151,6 +151,16 @@ impl Harness {
         host: Option<&str>,
         extra: &[(&str, &str)],
     ) -> StatusCode {
+        self.authz_answer(uri, fingerprint, host, extra).await.0
+    }
+
+    async fn authz_answer(
+        &self,
+        uri: &str,
+        fingerprint: &str,
+        host: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> (StatusCode, header::HeaderMap) {
         let mut req = Request::builder().uri(uri);
         if let Some(host) = host {
             req = req.header(header::HOST, host);
@@ -163,7 +173,18 @@ impl Harness {
             .header("x-forwarded-for", "203.0.113.7")
             .body(Body::empty())
             .unwrap();
-        tegata::authz_router(self.app.clone()).oneshot(req).await.unwrap().status()
+        let resp = tegata::authz_router(self.app.clone()).oneshot(req).await.unwrap();
+        (resp.status(), resp.headers().clone())
+    }
+
+    /// `x-tegata-groups` of an allowed check, with a forged one in the request.
+    async fn passed_groups(&self, host: &str, fingerprint: &str) -> Vec<String> {
+        let forged = [("x-tegata-groups", "admin"), ("x-tegata-device", "laptop")];
+        let (status, headers) =
+            self.authz_answer("/authz/", fingerprint, Some(host), &forged).await;
+        assert_eq!(status, StatusCode::OK);
+        let all = headers.get_all("x-tegata-groups").iter();
+        all.map(|v| v.to_str().unwrap().to_owned()).collect()
     }
 }
 
@@ -580,6 +601,29 @@ async fn admins_cannot_lock_themselves_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_allowed_check_names_the_groups_of_the_device() {
+    let h = harness().await;
+    let laptop = installed(&h, "laptop", &["family", "Admin"]).await;
+    let tablet = installed(&h, "tablet", &["family"]).await;
+    h.json("POST", "/api/apps", Some(json!({"host": "nas.example.com"}))).await;
+    h.json("PUT", "/api/apps/nas.example.com", Some(json!({"groups": ["family"]}))).await;
+    assert_eq!(h.passed_groups("nas.example.com", &laptop).await, ["admin,family"]);
+    assert_eq!(h.passed_groups("nas.example.com", &tablet).await, ["family"]);
+
+    let (_, devices) = h.json("GET", "/api/devices", None).await;
+    let id = devices.as_array().unwrap().iter().find(|d| d["name"] == "laptop").unwrap()["id"]
+        .as_str()
+        .unwrap();
+    h.json("PATCH", &format!("/api/devices/{id}"), Some(json!({"groups": ["family"]}))).await;
+    assert_eq!(h.passed_groups("nas.example.com", &laptop).await, ["family"], "at once");
+
+    let (status, headers) =
+        h.authz_answer("/authz/", &tablet, Some("other.example.com"), &[]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!headers.contains_key("x-tegata-groups"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn unknown_certificates_only_reach_apps_open_to_everyone() {
     let dir = std::env::temp_dir().join(format!("tegata-unknown-{}", uuid::Uuid::new_v4()));
     let cli = <Cli as clap::Parser>::parse_from([
@@ -603,6 +647,7 @@ async fn unknown_certificates_only_reach_apps_open_to_everyone() {
     }
     assert_eq!(h.authz_host("locked.example.com", "00aa").await, StatusCode::FORBIDDEN);
     assert_eq!(h.authz_host("open.example.com", "00aa").await, StatusCode::OK);
+    assert_eq!(h.passed_groups("open.example.com", "00aa").await, [""], "sent, but empty");
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,5 +1,5 @@
 pub enum AuthzDecision {
-    Allow { device: String },
+    Allow { device: String, groups: Vec<String> },
     AllowUnknown,
     Deny(DenyReason),
 }

@@ -61,6 +61,9 @@ mod tests {
 
     #[test]
     fn groups() {
+        for joined in ["x,admin", "x admin", "x;admin", "x\nadmin", "ádmin"] {
+            assert!(clean_groups(&[joined.into()]).is_err(), "{joined:?} would pass for two");
+        }
         let raw = ["Family".to_owned(), " admin ".to_owned(), "family".to_owned(), String::new()];
         assert_eq!(clean_groups(&raw).unwrap(), ["admin", "family"]);
         assert!(clean_groups(&["a b".to_owned()]).is_err());

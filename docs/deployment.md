@@ -195,7 +195,10 @@ wins over an identity with the same fingerprint.
 Every host seen on `/authz` shows up on the Apps page. The host is the check request's
 `Host`, which Envoy sets from the original request; `X-Forwarded-Host` is ignored.
 Allowed requests carry the device or identity name in `x-tegata-device`, with `%` and
-every byte outside printable ASCII percent-encoded.
+every byte outside printable ASCII percent-encoded, and the device's groups in
+`x-tegata-groups`, separated by commas: empty for a device without groups, a service identity
+or an unknown certificate. A backend may trust either only when the gateway passes it on from
+this answer and removes both from what clients send.
 
 Access is denied by default: a device passes an app only when they share a group, and a
 host tegata has not been told about, or a check without a host, is refused. New devices

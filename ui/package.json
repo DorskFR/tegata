@@ -2,7 +2,7 @@
 	"name": "tegata-ui",
 	"private": true,
 	"license": "MIT",
-	"version": "0.17.1",
+	"version": "0.18.0",
 	"type": "module",
 	"imports": {
 		"#lib/*.svelte": "./src/lib/*.svelte",
