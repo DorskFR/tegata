@@ -467,11 +467,14 @@ mod tests {
                 let (a, b) = (slot("a", [&a, &b], 500, false), slot("b", [&b, &a], 500, false));
                 running.spawn(async move {
                     let (from, to) = if back { (b, a) } else { (a, b) };
-                    settle(from.as_ref(), to.as_ref(), None).await
+                    // Outrun too often it gives up, and its replica starts again.
+                    while let Err(err) = settle(from.as_ref(), to.as_ref(), None).await {
+                        assert!(err.to_string().contains("kept being interrupted"), "{err:#}");
+                    }
                 });
             }
             while let Some(end) = running.join_next().await {
-                end.unwrap().unwrap();
+                end.unwrap();
             }
             assert!(active(&a) != active(&b), "exactly one is in use");
         }
