@@ -1,0 +1,8 @@
+web = "ui"
+commit = ["rust-format", "web-format", "design"]
+push = ["holes", "rust-format", "web-format"]
+gate = ["cargo clippy --all-targets --locked -- -D warnings", "cargo test --locked", "cd ui && npm run check && npm test"]
+gate-at-push = false
+
+[args]
+rust-format = "+nightly"
